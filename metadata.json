@@ -1,0 +1,8 @@
+{
+  "name": "InventarisPro — Inventory Management System",
+  "description": "Sistem Manajemen Inventaris lengkap untuk pengelolaan stok barang, Stock In/Out, belanja bulanan dengan bukti struk, rekap laporan PDF/Excel, activity log, dan kontrol akses berbasis peran.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
