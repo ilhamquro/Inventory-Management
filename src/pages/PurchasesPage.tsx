@@ -1,22 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
-  Download,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   FileText,
-  Paperclip,
+  Image as ImageIcon,
+  Loader2,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Trash2,
   Upload,
+  ZoomIn,
 } from 'lucide-react';
-import { apiRequest, ApiError, fetchReceiptBlob, uploadPurchaseReceipt } from '../lib/api';
+import {
+  apiRequest,
+  ApiError,
+  CLOUDINARY_CLOUD_NAME,
+  CLOUDINARY_UPLOAD_PRESET,
+  uploadPurchaseReceipt,
+  uploadReceiptToCloudinary,
+} from '../lib/api';
 import { exportPurchasesListToExcel } from '../lib/exportUtils';
 import {
   calculatePurchaseItemSubtotal,
+  calculateRestockNeeded,
   formatCurrencyIDR,
   formatDateID,
   formatNumberID,
@@ -33,6 +44,8 @@ import {
 
 interface PurchasesPageProps {
   user: AuthUser;
+  initialPrefillItems?: Array<{ itemId: number; quantity: number }> | null;
+  onClearPrefillItems?: () => void;
   onDataChanged: () => void;
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
@@ -43,7 +56,34 @@ interface PurchaseLineDraft {
   unitPrice: string;
 }
 
-export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPageProps) {
+function buildLowStockLines(itemsList: InventoryItem[]): PurchaseLineDraft[] {
+  return itemsList
+    .filter((it) => !it.isArchived)
+    .map((it) => ({
+      itemId: String(it.id),
+      needed: calculateRestockNeeded(it.currentStock, it.minimumStock),
+    }))
+    .filter((entry) => entry.needed > 0)
+    .map((entry) => ({
+      itemId: entry.itemId,
+      quantity: String(entry.needed),
+      unitPrice: '0',
+    }));
+}
+
+function getPurchaseStrukUrl(purchase: Purchase | null | undefined): string | null {
+  if (!purchase) return null;
+  const url = (purchase.strukUrl || purchase.receiptUrl || '').trim();
+  return url || null;
+}
+
+export function PurchasesPage({
+  user,
+  initialPrefillItems,
+  onClearPrefillItems,
+  onDataChanged,
+  onToast,
+}: PurchasesPageProps) {
   const isAdmin = user.role === 'ADMIN';
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -69,20 +109,46 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
   const [description, setDescription] = useState('');
   const [lines, setLines] = useState<PurchaseLineDraft[]>([]);
   const [pendingReceiptFile, setPendingReceiptFile] = useState<File | null>(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [uploadingToCloudinary, setUploadingToCloudinary] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Detail & Receipt Preview modal
   const [detailPurchase, setDetailPurchase] = useState<Purchase | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
-  const [receiptMime, setReceiptMime] = useState<string | null>(null);
-  const [receiptLoading, setReceiptLoading] = useState(false);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [detailReceiptError, setDetailReceiptError] = useState<string | null>(null);
   const receiptInputRef = useRef<HTMLInputElement>(null);
+
+  // Full-size Receipt Lightbox modal
+  const [fullImagePreview, setFullImagePreview] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   // Confirm & Cancel/Reverse dialogs
   const [confirmTarget, setConfirmTarget] = useState<Purchase | null>(null);
+  const [confirmLoadingDetail, setConfirmLoadingDetail] = useState(false);
+  const [confirmDate, setConfirmDate] = useState('');
+  const [confirmSupplier, setConfirmSupplier] = useState('');
+  const [confirmDescription, setConfirmDescription] = useState('');
+  const [confirmLines, setConfirmLines] = useState<
+    Array<{
+      itemId: number;
+      itemCode: string;
+      itemName: string;
+      unit: string;
+      quantity: string;
+      unitPrice: string;
+    }>
+  >([]);
+  const [confirmDiscount, setConfirmDiscount] = useState('0');
+  const [confirmTax, setConfirmTax] = useState('0');
+  const [confirmReceiptFile, setConfirmReceiptFile] = useState<File | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+
   const [cancelTarget, setCancelTarget] = useState<Purchase | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
@@ -127,44 +193,45 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
       .catch(() => {});
   }, []);
 
-  // Revoke object URL when detail modal closes or changes
   useEffect(() => {
-    return () => {
-      if (receiptUrl) URL.revokeObjectURL(receiptUrl);
-    };
-  }, [receiptUrl]);
+    if (initialPrefillItems && initialPrefillItems.length > 0) {
+      setEditingPurchase(null);
+      setFormError(null);
+      setPurchaseDate(new Date().toISOString().slice(0, 10));
+      setSupplierName('');
+      setDescription('Restock barang di bawah batas stok minimal');
+      setPendingReceiptFile(null);
+      setLines(
+        initialPrefillItems.map((entry) => ({
+          itemId: String(entry.itemId),
+          quantity: String(entry.quantity),
+          unitPrice: '0',
+        }))
+      );
+      setFormOpen(true);
+      onClearPrefillItems?.();
+    }
+  }, [initialPrefillItems, onClearPrefillItems]);
 
-  const loadReceiptPreview = async (purchaseId: number) => {
-    setReceiptLoading(true);
-    if (receiptUrl) {
-      URL.revokeObjectURL(receiptUrl);
-      setReceiptUrl(null);
+  // Generate local object URL preview when user selects a receipt file in the form
+  useEffect(() => {
+    if (!pendingReceiptFile) {
+      setPendingPreviewUrl(null);
+      return;
     }
-    try {
-      const { blob, mime } = await fetchReceiptBlob(purchaseId);
-      const url = URL.createObjectURL(blob);
-      setReceiptUrl(url);
-      setReceiptMime(mime);
-    } catch {
-      setReceiptUrl(null);
-      setReceiptMime(null);
-    } finally {
-      setReceiptLoading(false);
-    }
-  };
+    const objUrl = URL.createObjectURL(pendingReceiptFile);
+    setPendingPreviewUrl(objUrl);
+    return () => {
+      URL.revokeObjectURL(objUrl);
+    };
+  }, [pendingReceiptFile]);
 
   const openDetailModal = async (purchaseId: number) => {
     setDetailLoading(true);
-    if (receiptUrl) {
-      URL.revokeObjectURL(receiptUrl);
-      setReceiptUrl(null);
-    }
+    setDetailReceiptError(null);
     try {
       const res = await apiRequest<{ data: Purchase }>(`/api/purchases/${purchaseId}`);
       setDetailPurchase(res.data);
-      if (res.data.receiptFilename) {
-        loadReceiptPreview(res.data.id);
-      }
     } catch (err) {
       onToast('error', err instanceof ApiError ? err.message : 'Gagal memuat detail belanja.');
     } finally {
@@ -177,15 +244,21 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
     setFormError(null);
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setSupplierName('');
-    setDescription('');
     setPendingReceiptFile(null);
-    setLines([
-      {
-        itemId: items[0] ? String(items[0].id) : '',
-        quantity: '1',
-        unitPrice: '0',
-      },
-    ]);
+    const lowStockLines = buildLowStockLines(items);
+    if (lowStockLines.length > 0) {
+      setDescription('Restock barang di bawah batas stok minimal');
+      setLines(lowStockLines);
+    } else {
+      setDescription('');
+      setLines([
+        {
+          itemId: items[0] ? String(items[0].id) : '',
+          quantity: '1',
+          unitPrice: '0',
+        },
+      ]);
+    }
     setFormOpen(true);
   };
 
@@ -272,6 +345,36 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
 
     setSaving(true);
     try {
+      let strukUrlToSave: string | undefined = editingPurchase
+        ? getPurchaseStrukUrl(editingPurchase) || undefined
+        : undefined;
+      let receiptOriginalNameToSave: string | undefined = editingPurchase?.receiptOriginalName || undefined;
+      let receiptMimeToSave: string | undefined = editingPurchase?.receiptMime || undefined;
+
+      // 1. Jika pengguna memilih file foto struk, unggah ke Cloudinary (Unsigned Upload) terlebih dahulu
+      if (pendingReceiptFile) {
+        setUploadingToCloudinary(true);
+        try {
+          const uploaded = await uploadReceiptToCloudinary(pendingReceiptFile);
+          strukUrlToSave = uploaded.secureUrl;
+          receiptOriginalNameToSave = uploaded.originalName;
+          receiptMimeToSave = uploaded.mimeType;
+        } catch (uploadErr) {
+          const msg =
+            uploadErr instanceof ApiError
+              ? uploadErr.message
+              : uploadErr instanceof Error
+              ? uploadErr.message
+              : 'Gagal mengunggah foto struk ke Cloudinary.';
+          setFormError(msg);
+          onToast('error', msg);
+          return;
+        } finally {
+          setUploadingToCloudinary(false);
+        }
+      }
+
+      // 2. Simpan secure_url (pada field strukUrl) bersama data transaksi belanja ke Cloud Firestore
       let saved: Purchase;
       if (editingPurchase) {
         const res = await apiRequest<{ data: Purchase }>(`/api/purchases/${editingPurchase.id}`, {
@@ -281,6 +384,10 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
             supplierName: supplierName.trim(),
             description: description.trim() || undefined,
             items: parsedItems,
+            strukUrl: strukUrlToSave,
+            receiptUrl: strukUrlToSave,
+            receiptOriginalName: receiptOriginalNameToSave,
+            receiptMime: receiptMimeToSave,
           },
         });
         saved = res.data;
@@ -292,27 +399,30 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
             supplierName: supplierName.trim(),
             description: description.trim() || undefined,
             items: parsedItems,
+            strukUrl: strukUrlToSave,
+            receiptUrl: strukUrlToSave,
+            receiptOriginalName: receiptOriginalNameToSave,
+            receiptMime: receiptMimeToSave,
           },
         });
         saved = res.data;
       }
 
-      if (pendingReceiptFile) {
-        await uploadPurchaseReceipt(saved.id, pendingReceiptFile);
-      }
-
       onToast(
         'success',
         editingPurchase
-          ? `Draf belanja ${saved.purchaseNumber} berhasil diperbarui.`
-          : `Draf belanja ${saved.purchaseNumber} berhasil dibuat. Konfirmasi untuk memperbarui stok otomatis.`
+          ? `Draf belanja ${saved.purchaseNumber} berhasil diperbarui${pendingReceiptFile ? ' beserta foto struk Cloudinary' : ''}.`
+          : `Draf belanja ${saved.purchaseNumber} berhasil disimpan ke Firestore${pendingReceiptFile ? ' beserta URL struk Cloudinary' : ''}.`
       );
       setFormOpen(false);
       loadPurchases();
       onDataChanged();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Gagal menyimpan transaksi belanja.');
+      const msg = err instanceof ApiError ? err.message : 'Gagal menyimpan transaksi belanja.';
+      setFormError(msg);
+      onToast('error', msg);
     } finally {
+      setUploadingToCloudinary(false);
       setSaving(false);
     }
   };
@@ -321,30 +431,150 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
     const file = e.target.files?.[0];
     if (!file || !detailPurchase) return;
     setUploadingReceipt(true);
+    setDetailReceiptError(null);
     try {
       const res = await uploadPurchaseReceipt<{ data: Purchase }>(detailPurchase.id, file);
       setDetailPurchase(res.data);
-      await loadReceiptPreview(res.data.id);
       loadPurchases();
-      onToast('success', 'Bukti struk berhasil diunggah.');
+      onToast('success', 'Foto struk berhasil diunggah ke Cloudinary dan disimpan ke Firestore.');
     } catch (err) {
-      onToast('error', err instanceof ApiError ? err.message : 'Gagal mengunggah bukti struk.');
+      const msg = err instanceof ApiError ? err.message : 'Gagal mengunggah bukti struk ke Cloudinary.';
+      setDetailReceiptError(msg);
+      onToast('error', msg);
     } finally {
       setUploadingReceipt(false);
       if (receiptInputRef.current) receiptInputRef.current.value = '';
     }
   };
 
-  const handleConfirmPurchase = async () => {
+  const openConfirmModal = async (purchase: Purchase) => {
+    setConfirmError(null);
+    setConfirmReceiptFile(null);
+    setConfirmDiscount('0');
+    setConfirmTax('0');
+    setConfirmTarget(purchase);
+    setConfirmDate(purchase.purchaseDate);
+    setConfirmSupplier(purchase.supplierName);
+    setConfirmDescription(purchase.description || '');
+
+    if (purchase.items && purchase.items.length > 0) {
+      setConfirmLines(
+        purchase.items.map((l) => ({
+          itemId: l.itemId,
+          itemCode: l.itemCode,
+          itemName: l.itemName,
+          unit: l.unit,
+          quantity: String(l.quantity),
+          unitPrice: String(l.unitPrice || 0),
+        }))
+      );
+      return;
+    }
+
+    setConfirmLoadingDetail(true);
+    try {
+      const res = await apiRequest<{ data: Purchase }>(`/api/purchases/${purchase.id}`);
+      const full = res.data;
+      setConfirmTarget(full);
+      setConfirmDate(full.purchaseDate);
+      setConfirmSupplier(full.supplierName);
+      setConfirmDescription(full.description || '');
+      setConfirmLines(
+        (full.items || []).map((l) => ({
+          itemId: l.itemId,
+          itemCode: l.itemCode,
+          itemName: l.itemName,
+          unit: l.unit,
+          quantity: String(l.quantity),
+          unitPrice: String(l.unitPrice || 0),
+        }))
+      );
+    } catch (err) {
+      onToast('error', err instanceof ApiError ? err.message : 'Gagal memuat rincian draf belanja.');
+      setConfirmTarget(null);
+    } finally {
+      setConfirmLoadingDetail(false);
+    }
+  };
+
+  const confirmSubtotal = confirmLines.reduce((sum, l) => {
+    const qty = Number(l.quantity);
+    const price = Number(l.unitPrice);
+    if (Number.isInteger(qty) && qty > 0 && Number.isFinite(price) && price >= 0) {
+      return sum + calculatePurchaseItemSubtotal(qty, price);
+    }
+    return sum;
+  }, 0);
+
+  const confirmDiscountNum = Math.max(0, Number(confirmDiscount) || 0);
+  const confirmTaxNum = Math.max(0, Number(confirmTax) || 0);
+  const confirmGrandTotal = Math.max(0, Math.round(confirmSubtotal - confirmDiscountNum + confirmTaxNum));
+
+  const handleConfirmPurchase = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!confirmTarget) return;
+    setConfirmError(null);
+
+    if (!confirmSupplier.trim()) {
+      setConfirmError('Nama toko atau supplier wajib diisi.');
+      return;
+    }
+    if (confirmLines.length === 0) {
+      setConfirmError('Daftar barang tidak boleh kosong.');
+      return;
+    }
+
+    const parsedItems: Array<{ itemId: number; quantity: number; unitPrice: number }> = [];
+    for (let i = 0; i < confirmLines.length; i++) {
+      const l = confirmLines[i];
+      const qtyNum = Number(l.quantity);
+      const priceNum = Number(l.unitPrice);
+      if (!Number.isInteger(qtyNum) || qtyNum <= 0) {
+        setConfirmError(`Baris ${l.itemName}: jumlah harus lebih dari 0.`);
+        return;
+      }
+      if (!Number.isFinite(priceNum) || priceNum < 0) {
+        setConfirmError(`Baris ${l.itemName}: harga tiap pcs tidak boleh negatif.`);
+        return;
+      }
+      parsedItems.push({
+        itemId: l.itemId,
+        quantity: qtyNum,
+        unitPrice: priceNum,
+      });
+    }
+
     setActionBusy(true);
     try {
+      let strukUrlToSave: string | undefined = getPurchaseStrukUrl(confirmTarget) || undefined;
+      let receiptOriginalNameToSave: string | undefined = confirmTarget.receiptOriginalName || undefined;
+      let receiptMimeToSave: string | undefined = confirmTarget.receiptMime || undefined;
+
+      if (confirmReceiptFile) {
+        const uploaded = await uploadReceiptToCloudinary(confirmReceiptFile);
+        strukUrlToSave = uploaded.secureUrl;
+        receiptOriginalNameToSave = uploaded.originalName;
+        receiptMimeToSave = uploaded.mimeType;
+      }
+
       const res = await apiRequest<{ data: Purchase }>(`/api/purchases/${confirmTarget.id}/confirm`, {
         method: 'POST',
+        body: {
+          purchaseDate: confirmDate,
+          supplierName: confirmSupplier.trim(),
+          description: confirmDescription.trim() || undefined,
+          items: parsedItems,
+          discountAmount: confirmDiscountNum,
+          taxAmount: confirmTaxNum,
+          strukUrl: strukUrlToSave,
+          receiptUrl: strukUrlToSave,
+          receiptOriginalName: receiptOriginalNameToSave,
+          receiptMime: receiptMimeToSave,
+        },
       });
       onToast(
         'success',
-        `Belanja ${res.data.purchaseNumber} dikonfirmasi. Transaksi Stock In & penambahan stok diproses otomatis.`
+        `Belanja ${res.data.purchaseNumber} dikonfirmasi (${formatCurrencyIDR(res.data.totalAmount)}). Transaksi Stock In & penambahan stok diproses otomatis.`
       );
       setConfirmTarget(null);
       if (detailPurchase && detailPurchase.id === res.data.id) {
@@ -353,7 +583,9 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
       loadPurchases();
       onDataChanged();
     } catch (err) {
-      onToast('error', err instanceof ApiError ? err.message : 'Gagal mengonfirmasi belanja.');
+      const msg = err instanceof ApiError ? err.message : 'Gagal mengonfirmasi belanja.';
+      setConfirmError(msg);
+      onToast('error', msg);
     } finally {
       setActionBusy(false);
     }
@@ -390,6 +622,8 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
       setActionBusy(false);
     }
   };
+
+  const detailStrukUrl = getPurchaseStrukUrl(detailPurchase);
 
   return (
     <div className="space-y-5">
@@ -469,7 +703,7 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
         ) : purchases.length === 0 ? (
           <EmptyState
             title="Belum ada transaksi belanja bulanan"
-            description="Catat belanja bulanan beserta bukti struk untuk mengintegrasikan penambahan stok secara otomatis."
+            description="Catat belanja bulanan beserta foto struk (diunggah otomatis ke Cloudinary) untuk mengintegrasikan penambahan stok secara otomatis."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -488,76 +722,94 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {purchases.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
-                      {p.purchaseNumber}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">
-                      {formatDateID(p.purchaseDate)}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{p.supplierName}</td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                      {formatNumberID(p.itemCount)} jenis
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                      {formatCurrencyIDR(p.totalAmount)}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {p.receiptFilename ? (
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(p.id)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
-                        >
-                          <Paperclip className="w-3.5 h-3.5" />
-                          Lihat Struk
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">Belum ada</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <PurchaseStatusTag status={p.status} />
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                      {p.createdByName}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(p.id)}
-                          aria-label={`Lihat detail ${p.purchaseNumber}`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-blue-700 hover:bg-blue-50"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        {isAdmin && p.status === 'Draft' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(p)}
-                              aria-label={`Ubah draf ${p.purchaseNumber}`}
-                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmTarget(p)}
-                              aria-label={`Konfirmasi ${p.purchaseNumber}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md ml-1"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Konfirmasi
-                            </button>
-                          </>
+                {purchases.map((p) => {
+                  const rowStrukUrl = getPurchaseStrukUrl(p);
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
+                        {p.purchaseNumber}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">
+                        {formatDateID(p.purchaseDate)}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">{p.supplierName}</td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                        {formatNumberID(p.itemCount)} jenis
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatCurrencyIDR(p.totalAmount)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {rowStrukUrl ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFullImagePreview({
+                                url: rowStrukUrl,
+                                title: `Bukti Struk ${p.purchaseNumber}`,
+                                subtitle: `${p.supplierName} · ${formatDateID(p.purchaseDate)} · ${formatCurrencyIDR(p.totalAmount)}`,
+                              })
+                            }
+                            title="Klik untuk melihat foto struk ukuran penuh"
+                            className="group inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 transition-colors"
+                          >
+                            <img
+                              src={rowStrukUrl}
+                              alt={`Struk ${p.purchaseNumber}`}
+                              referrerPolicy="no-referrer"
+                              className="w-8 h-8 rounded object-cover border border-slate-200 bg-white shrink-0"
+                            />
+                            <span className="text-xs font-medium text-blue-700 group-hover:underline inline-flex items-center gap-1">
+                              <ZoomIn className="w-3.5 h-3.5" />
+                              Lihat Struk
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">Belum ada</span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <PurchaseStatusTag status={p.status} />
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                        {p.createdByName}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openDetailModal(p.id)}
+                            aria-label={`Lihat detail ${p.purchaseNumber}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:text-blue-700 hover:bg-blue-50"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          {isAdmin && p.status === 'Draft' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(p)}
+                                aria-label={`Ubah draf ${p.purchaseNumber}`}
+                                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openConfirmModal(p)}
+                                aria-label={`Konfirmasi ${p.purchaseNumber}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md ml-1"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Konfirmasi
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -565,13 +817,15 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
         <Pagination meta={pagination} onPageChange={setPage} />
       </div>
 
-      {/* Create / Edit Draft Purchase Modal */}
+      {/* Create / Edit Draft Purchase Modal (tanpa foto struk & tanpa harga satuan) */}
       <Modal
         open={formOpen}
-        onClose={() => setFormOpen(false)}
-        title={editingPurchase ? `Ubah Draf ${editingPurchase.purchaseNumber}` : 'Buat Belanja Bulanan Baru'}
-        subtitle="Nomor belanja dibuat otomatis. Stok belum bertambah sampai belanja dikonfirmasi."
-        size="xl"
+        onClose={() => {
+          if (!saving && !uploadingToCloudinary) setFormOpen(false);
+        }}
+        title={editingPurchase ? `Ubah Draf ${editingPurchase.purchaseNumber}` : 'Buat Draft Belanja Bulanan'}
+        subtitle="Nomor belanja dibuat otomatis. Harga satuan tiap pcs, diskon, pajak, dan foto struk ditentukan saat klik Konfirmasi."
+        size="lg"
       >
         <form onSubmit={handleSavePurchase} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -585,6 +839,7 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                 value={purchaseDate}
                 onChange={(e) => setPurchaseDate(e.target.value)}
                 required
+                disabled={saving}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
               />
             </div>
@@ -600,73 +855,55 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                 onChange={(e) => setSupplierName(e.target.value)}
                 placeholder="Contoh: CV Sinar Makmur ATK"
                 required
+                disabled={saving}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="pur-desc" className="block text-xs font-semibold text-slate-700 mb-1">
-                Keterangan Belanja
-              </label>
-              <input
-                id="pur-desc"
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Catatan pembelian rutin bulanan"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="pur-receipt" className="block text-xs font-semibold text-slate-700 mb-1">
-                Unggah Bukti Struk (JPG, PNG, PDF — Opsional)
-              </label>
-              <input
-                id="pur-receipt"
-                type="file"
-                accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-                onChange={(e) => setPendingReceiptFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-200 file:text-xs file:font-medium file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100"
-              />
-            </div>
+          <div>
+            <label htmlFor="pur-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+              Keterangan Belanja
+            </label>
+            <input
+              id="pur-desc"
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Catatan pembelian rutin bulanan"
+              disabled={saving}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
           </div>
 
-          {/* Dynamic Multi-Item Rows */}
+          {/* Dynamic Multi-Item Rows (Draft: Barang, Jumlah, Satuan) */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-xs font-semibold text-slate-800">Daftar Barang Dibeli</h3>
               <button
                 type="button"
                 onClick={addLine}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                disabled={saving}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tambah Baris Barang
               </button>
             </div>
 
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full text-left text-xs">
+            <div className="border border-slate-200 rounded-lg overflow-x-auto">
+              <table className="w-full text-left text-xs min-w-[420px]">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                   <tr>
                     <th className="px-3 py-2.5">Barang</th>
-                    <th className="px-3 py-2.5 w-24">Jumlah</th>
+                    <th className="px-3 py-2.5 w-28">Jumlah</th>
                     <th className="px-3 py-2.5 w-24">Satuan</th>
-                    <th className="px-3 py-2.5 w-40">Harga Satuan (Rp)</th>
-                    <th className="px-3 py-2.5 w-36 text-right">Subtotal</th>
                     <th className="px-3 py-2.5 w-10" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {lines.map((line, idx) => {
                     const matched = items.find((it) => String(it.id) === line.itemId);
-                    const sub =
-                      Number(line.quantity) > 0 && Number(line.unitPrice) >= 0
-                        ? Number(line.quantity) * Number(line.unitPrice)
-                        : 0;
                     return (
                       <tr key={idx}>
                         <td className="px-3 py-2">
@@ -675,6 +912,7 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                             onChange={(e) => updateLine(idx, { itemId: e.target.value })}
                             aria-label={`Barang baris ${idx + 1}`}
                             required
+                            disabled={saving}
                             className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
                           >
                             <option value="">-- Pilih Barang --</option>
@@ -694,30 +932,17 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                             onChange={(e) => updateLine(idx, { quantity: e.target.value })}
                             aria-label={`Jumlah baris ${idx + 1}`}
                             required
+                            disabled={saving}
                             className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
                           />
                         </td>
                         <td className="px-3 py-2 text-slate-500">{matched?.unit || '-'}</td>
-                        <td className="px-3 py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            step={100}
-                            value={line.unitPrice}
-                            onChange={(e) => updateLine(idx, { unitPrice: e.target.value })}
-                            aria-label={`Harga satuan baris ${idx + 1}`}
-                            required
-                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
-                          />
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatCurrencyIDR(sub)}
-                        </td>
                         <td className="px-2 py-2 text-right">
                           {lines.length > 1 && (
                             <button
                               type="button"
                               onClick={() => removeLine(idx)}
+                              disabled={saving}
                               aria-label={`Hapus baris ${idx + 1}`}
                               className="p-1 text-slate-400 hover:text-red-600"
                             >
@@ -730,18 +955,19 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                   })}
                 </tbody>
               </table>
-              <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600">Total Belanja</span>
-                <span className="text-base font-bold font-mono text-slate-900 tabular-nums">
-                  {formatCurrencyIDR(draftTotal)}
-                </span>
-              </div>
             </div>
           </div>
 
           {formError && (
-            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
-              {formError}
+            <div
+              role="alert"
+              className="p-3.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Gagal Menyimpan Draf</p>
+                <p className="mt-0.5">{formError}</p>
+              </div>
             </div>
           )}
 
@@ -749,16 +975,22 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+              disabled={saving || uploadingToCloudinary}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+              disabled={saving || uploadingToCloudinary}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
             >
-              {saving ? 'Menyimpan...' : editingPurchase ? 'Simpan Draf' : 'Simpan sebagai Draf'}
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              {saving
+                ? 'Menyimpan ke Firestore...'
+                : editingPurchase
+                ? 'Simpan Draf'
+                : 'Simpan sebagai Draf'}
             </button>
           </div>
         </form>
@@ -816,7 +1048,7 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                   {detailPurchase.status === 'Draft' && (
                     <button
                       type="button"
-                      onClick={() => setConfirmTarget(detailPurchase)}
+                      onClick={() => openConfirmModal(detailPurchase)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
                     >
                       <CheckCircle2 className="w-4 h-4" />
@@ -849,8 +1081,8 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
             {/* Purchased Items Table */}
             <div>
               <h3 className="text-sm font-semibold text-slate-900 mb-2">Rincian Barang</h3>
-              <div className="border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left text-xs">
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[480px]">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                     <tr>
                       <th className="px-3 py-2.5">Kode</th>
@@ -881,9 +1113,9 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
               </div>
             </div>
 
-            {/* Receipt Upload & Preview */}
-            <div className="border border-slate-200 rounded-xl p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            {/* Receipt Upload & Preview (Cloudinary strukUrl) */}
+            <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-slate-500" />
                   <h3 className="text-sm font-semibold text-slate-900">Bukti Struk Pembelian</h3>
@@ -892,23 +1124,40 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {receiptUrl && (
-                    <a
-                      href={receiptUrl}
-                      download={detailPurchase.receiptOriginalName || 'struk-belanja'}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Unduh Struk
-                    </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  {detailStrukUrl && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullImagePreview({
+                            url: detailStrukUrl,
+                            title: `Bukti Struk ${detailPurchase.purchaseNumber}`,
+                            subtitle: `${detailPurchase.supplierName} · ${formatDateID(detailPurchase.purchaseDate)}`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        Perbesar Struk
+                      </button>
+                      <a
+                        href={detailStrukUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Buka Versi Penuh
+                      </a>
+                    </>
                   )}
                   {isAdmin && detailPurchase.status !== 'Cancelled' && (
                     <>
                       <input
                         ref={receiptInputRef}
                         type="file"
-                        accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                         onChange={handleUploadReceiptInDetail}
                         className="hidden"
                       />
@@ -918,65 +1167,86 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
                         onClick={() => receiptInputRef.current?.click()}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg disabled:opacity-50"
                       >
-                        <Upload className="w-3.5 h-3.5" />
+                        {uploadingReceipt ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
                         {uploadingReceipt
-                          ? 'Mengunggah...'
-                          : detailPurchase.receiptFilename
-                          ? 'Ganti Struk'
-                          : 'Unggah Struk'}
+                          ? 'Mengunggah ke Cloudinary...'
+                          : detailStrukUrl
+                          ? 'Ganti Foto Struk'
+                          : 'Unggah Foto Struk'}
                       </button>
                     </>
                   )}
                 </div>
               </div>
 
-              {receiptLoading ? (
-                <div className="h-44 bg-slate-50 rounded-lg animate-pulse" />
-              ) : receiptUrl && receiptMime ? (
-                receiptMime === 'application/pdf' ? (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-start gap-3.5">
-                      <div className="w-11 h-11 rounded-lg bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0">
-                        <FileText className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {detailPurchase.receiptOriginalName || 'Dokumen Struk PDF'}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Dokumen PDF tersimpan aman · {detailPurchase.supplierName} ·{' '}
-                          <span className="font-mono font-medium text-slate-700">
-                            {formatCurrencyIDR(detailPurchase.totalAmount)}
-                          </span>
-                        </p>
-                        <p className="text-[11px] text-slate-400 mt-1">
-                          Klik Unduh Struk untuk menyimpan atau membuka dokumen PDF lengkap.
-                        </p>
-                      </div>
-                    </div>
-                    <a
-                      href={receiptUrl}
-                      download={detailPurchase.receiptOriginalName || 'struk-belanja.pdf'}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0"
+              {uploadingReceipt && (
+                <div
+                  role="status"
+                  className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 flex items-center gap-2.5 text-xs"
+                >
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+                  <span>
+                    Mengunggah foto struk ke Cloudinary (<span className="font-mono">{CLOUDINARY_CLOUD_NAME}</span> /{' '}
+                    <span className="font-mono">{CLOUDINARY_UPLOAD_PRESET}</span>)...
+                  </span>
+                </div>
+              )}
+
+              {detailReceiptError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 flex items-start gap-2 text-xs"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Upload Struk Gagal</p>
+                    <p className="mt-0.5">{detailReceiptError}</p>
+                  </div>
+                </div>
+              )}
+
+              {detailStrukUrl ? (
+                <div className="space-y-2">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col items-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFullImagePreview({
+                          url: detailStrukUrl,
+                          title: `Bukti Struk ${detailPurchase.purchaseNumber}`,
+                          subtitle: `${detailPurchase.supplierName} · ${formatDateID(detailPurchase.purchaseDate)}`,
+                        })
+                      }
+                      title="Klik gambar untuk melihat versi ukuran penuh"
+                      className="group relative block focus:outline-none"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      Unduh PDF
-                    </a>
+                      <img
+                        src={detailStrukUrl}
+                        alt={`Struk ${detailPurchase.purchaseNumber}`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-80 object-contain rounded border border-slate-200 bg-white cursor-zoom-in transition-transform group-hover:scale-[1.01]"
+                      />
+                      <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-blue-700 group-hover:underline">
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        Klik gambar untuk melihat versi penuh
+                      </span>
+                    </button>
                   </div>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex justify-center">
-                    <img
-                      src={receiptUrl}
-                      alt={`Struk ${detailPurchase.purchaseNumber}`}
-                      referrerPolicy="no-referrer"
-                      className="max-h-72 object-contain rounded"
-                    />
+                  <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2 px-1">
+                    <span className="truncate font-mono" title={detailStrukUrl}>
+                      strukUrl: {detailStrukUrl}
+                    </span>
                   </div>
-                )
+                </div>
               ) : (
-                <p className="text-xs text-slate-500 py-6 text-center bg-slate-50 rounded-lg border border-dashed border-slate-200">
-                  Belum ada bukti struk (JPG, PNG, atau PDF) yang diunggah untuk transaksi ini.
-                </p>
+                <div className="text-xs text-slate-500 py-8 text-center bg-slate-50 rounded-lg border border-dashed border-slate-200 flex flex-col items-center gap-1.5">
+                  <ImageIcon className="w-6 h-6 text-slate-400" />
+                  <p>Belum ada foto bukti struk yang diunggah untuk transaksi ini.</p>
+                </div>
               )}
             </div>
 
@@ -1023,21 +1293,288 @@ export function PurchasesPage({ user, onDataChanged, onToast }: PurchasesPagePro
         )}
       </Modal>
 
-      {/* Confirm Purchase Dialog */}
-      <ConfirmDialog
+      {/* Full-Size Receipt Lightbox Modal */}
+      <Modal
+        open={fullImagePreview !== null}
+        onClose={() => setFullImagePreview(null)}
+        title={fullImagePreview?.title || 'Foto Struk Belanja'}
+        subtitle={fullImagePreview?.subtitle}
+        size="xl"
+      >
+        {fullImagePreview && (
+          <div className="space-y-4">
+            <div className="bg-slate-900/95 rounded-xl p-4 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={fullImagePreview.url}
+                alt={fullImagePreview.title}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[68vh] object-contain rounded"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs font-mono text-slate-500 truncate max-w-md" title={fullImagePreview.url}>
+                {fullImagePreview.url}
+              </span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={fullImagePreview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Gambar Asli di Tab Baru
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setFullImagePreview(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Konfirmasi Belanja Bulanan Modal (Tentukan Harga Tiap Pcs, Diskon, Pajak & Struk) */}
+      <Modal
         open={confirmTarget !== null}
-        title="Konfirmasi Belanja Bulanan?"
-        message={
+        onClose={() => {
+          if (!actionBusy) setConfirmTarget(null);
+        }}
+        title={
           confirmTarget
-            ? `Konfirmasi belanja ${confirmTarget.purchaseNumber} (${confirmTarget.supplierName}) akan secara otomatis membuat transaksi Stock In untuk seluruh barang, menambah stok gudang secara atomik, dan mengunci perubahan langsung. Lanjutkan?`
-            : ''
+            ? `Konfirmasi Belanja Bulanan — ${confirmTarget.purchaseNumber}`
+            : 'Konfirmasi Belanja Bulanan'
         }
-        confirmLabel="Ya, Konfirmasi & Tambah Stok"
-        variant="primary"
-        loading={actionBusy}
-        onConfirm={handleConfirmPurchase}
-        onCancel={() => setConfirmTarget(null)}
-      />
+        subtitle="Tentukan harga tiap pcs, diskon, pajak, serta unggah bukti struk (opsional). Setelah dikonfirmasi, transaksi Stock In dan stok gudang akan bertambah otomatis."
+        size="xl"
+      >
+        {confirmLoadingDetail ? (
+          <TableSkeleton rows={3} cols={4} />
+        ) : (
+          <form
+            data-testid="confirm-purchase-modal"
+            onSubmit={handleConfirmPurchase}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="conf-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tanggal Belanja <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="conf-date"
+                  type="date"
+                  value={confirmDate}
+                  onChange={(e) => setConfirmDate(e.target.value)}
+                  required
+                  disabled={actionBusy}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="conf-supplier" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Toko / Supplier <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="conf-supplier"
+                  type="text"
+                  value={confirmSupplier}
+                  onChange={(e) => setConfirmSupplier(e.target.value)}
+                  required
+                  disabled={actionBusy}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="conf-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Keterangan Belanja
+                </label>
+                <input
+                  id="conf-desc"
+                  type="text"
+                  value={confirmDescription}
+                  onChange={(e) => setConfirmDescription(e.target.value)}
+                  disabled={actionBusy}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="conf-receipt" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Unggah Foto Struk (Opsional)
+                </label>
+                <input
+                  id="conf-receipt"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  disabled={actionBusy}
+                  onChange={(e) => setConfirmReceiptFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-200 file:text-xs file:font-medium file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100"
+                />
+              </div>
+            </div>
+
+            {/* Rincian Barang & Harga Tiap Pcs */}
+            <div>
+              <h3 className="text-xs font-semibold text-slate-800 mb-2">
+                Rincian Barang & Harga Tiap Pcs
+              </h3>
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[540px]">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                    <tr>
+                      <th className="px-3 py-2.5">Barang</th>
+                      <th className="px-3 py-2.5 w-24">Jumlah</th>
+                      <th className="px-3 py-2.5 w-20">Satuan</th>
+                      <th className="px-3 py-2.5 w-44">Harga Tiap Pcs (Rp)</th>
+                      <th className="px-3 py-2.5 w-36 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {confirmLines.map((line, idx) => {
+                      const sub =
+                        Number(line.quantity) > 0 && Number(line.unitPrice) >= 0
+                          ? Number(line.quantity) * Number(line.unitPrice)
+                          : 0;
+                      return (
+                        <tr key={line.itemId}>
+                          <td className="px-3 py-2 font-medium text-slate-900">
+                            <span className="font-mono text-slate-500 mr-1.5">[{line.itemCode}]</span>
+                            {line.itemName}
+                          </td>
+                          <td className="px-3 py-2">
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              value={line.quantity}
+                              onChange={(e) =>
+                                setConfirmLines((prev) =>
+                                  prev.map((l, i) =>
+                                    i === idx ? { ...l, quantity: e.target.value } : l
+                                  )
+                                )
+                              }
+                              required
+                              disabled={actionBusy}
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{line.unit}</td>
+                          <td className="px-3 py-2">
+                            <input
+                              type="number"
+                              min={0}
+                              step={100}
+                              value={line.unitPrice}
+                              onChange={(e) =>
+                                setConfirmLines((prev) =>
+                                  prev.map((l, i) =>
+                                    i === idx ? { ...l, unitPrice: e.target.value } : l
+                                  )
+                                )
+                              }
+                              required
+                              disabled={actionBusy}
+                              aria-label={`Harga tiap pcs ${line.itemName}`}
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                            {formatCurrencyIDR(sub)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Diskon, Pajak & Ringkasan Total */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50/80 border border-slate-200 rounded-xl p-4">
+              <div>
+                <label htmlFor="conf-discount" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Diskon (Rp)
+                </label>
+                <input
+                  id="conf-discount"
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={confirmDiscount}
+                  onChange={(e) => setConfirmDiscount(e.target.value)}
+                  disabled={actionBusy}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="conf-tax" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Pajak / PPN (Rp)
+                </label>
+                <input
+                  id="conf-tax"
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={confirmTax}
+                  onChange={(e) => setConfirmTax(e.target.value)}
+                  disabled={actionBusy}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+
+              <div className="flex flex-col justify-center sm:items-end text-xs space-y-1">
+                <div className="text-slate-500">
+                  Subtotal: <span className="font-mono font-semibold text-slate-800">{formatCurrencyIDR(confirmSubtotal)}</span>
+                </div>
+                <div className="text-slate-500">
+                  Diskon: <span className="font-mono text-emerald-700">-{formatCurrencyIDR(confirmDiscountNum)}</span> · Pajak:{' '}
+                  <span className="font-mono text-amber-700">+{formatCurrencyIDR(confirmTaxNum)}</span>
+                </div>
+                <div className="text-sm font-bold text-slate-900 pt-0.5">
+                  Total Akhir:{' '}
+                  <span className="font-mono text-[#0D59F2]">{formatCurrencyIDR(confirmGrandTotal)}</span>
+                </div>
+              </div>
+            </div>
+
+            {confirmError && (
+              <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{confirmError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                disabled={actionBusy}
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+              >
+                {actionBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                {actionBusy ? 'Memproses Konfirmasi...' : 'Konfirmasi & Tambah Stok'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Cancel / Controlled Reversal Dialog */}
       <ConfirmDialog

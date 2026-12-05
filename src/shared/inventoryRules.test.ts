@@ -1,26 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAssetQrScanUrl,
+  buildHierarchicalLocationPath,
+  buildLocationQrScanUrl,
   calculateAssetDepreciation,
   calculatePurchaseItemSubtotal,
   calculatePurchaseTotal,
+  calculateRestockNeeded,
   calculateStockIn,
   calculateStockOut,
+  formatAssetQrPayload,
+  formatLeafLocationName,
+  formatLocationTransferSummary,
+  formatRestockRecommendation,
   getStockStatus,
+  inferLocationIconKey,
   isLandCategoryName,
+  parseAssetQrScanParams,
+  parseLocationQrScanParams,
+  parseLocationTransferSummary,
   validateReceiptFile,
 } from './inventoryRules';
 
-test('getStockStatus classifies Aman, Menipis, and Habis with default and custom minimumStock', () => {
-  assert.equal(getStockStatus(0), 'Habis');
-  assert.equal(getStockStatus(1), 'Menipis');
-  assert.equal(getStockStatus(7), 'Menipis');
-  assert.equal(getStockStatus(8), 'Aman');
+test('getStockStatus classifies Healthy, Warning, and Out of Stock with default and custom minimumStock', () => {
+  assert.equal(getStockStatus(0), 'Out of Stock');
+  assert.equal(getStockStatus(1), 'Warning');
+  assert.equal(getStockStatus(7), 'Warning');
+  assert.equal(getStockStatus(8), 'Healthy');
 
   // Custom minimum stock threshold
-  assert.equal(getStockStatus(10, 12), 'Menipis');
-  assert.equal(getStockStatus(13, 12), 'Aman');
-  assert.equal(getStockStatus(0, 12), 'Habis');
+  assert.equal(getStockStatus(10, 12), 'Warning');
+  assert.equal(getStockStatus(13, 12), 'Healthy');
+  assert.equal(getStockStatus(0, 12), 'Out of Stock');
+});
+
+test('calculateRestockNeeded and formatRestockRecommendation compute exact restock quantity to reach Healthy status', () => {
+  // User example: Kopi sisa 1 sedangkan stok minimal 2 -> perlu di-stok lagi sebanyak 2
+  assert.equal(calculateRestockNeeded(1, 2), 2);
+  assert.equal(
+    formatRestockRecommendation({ name: 'Kopi', currentStock: 1, minimumStock: 2 }),
+    'Kopi sisa 1 sedangkan stok minimal 2, maka Kopi perlu di-stok lagi sebanyak 2'
+  );
+  assert.equal(
+    formatRestockRecommendation({ name: 'Kopi', currentStock: 1, minimumStock: 2, unit: 'pack' }),
+    'Kopi sisa 1 sedangkan stok minimal 2, maka Kopi perlu di-stok lagi sebanyak 2 pack'
+  );
+
+  // Out of stock item (0 with minimum 2 -> needs 3 to reach > 2)
+  assert.equal(calculateRestockNeeded(0, 2), 3);
+  // Item exactly at minimum stock (2 with minimum 2 -> Warning -> needs 1 to reach 3)
+  assert.equal(calculateRestockNeeded(2, 2), 1);
+  // Healthy item (3 with minimum 2 -> needs 0)
+  assert.equal(calculateRestockNeeded(3, 2), 0);
 });
 
 test('calculateStockIn increments stock and rejects non-positive quantities', () => {
@@ -124,3 +156,187 @@ test('calculateAssetDepreciation handles Straight Line formula, residual value f
   assert.equal(finishedDep.currentBookValue, 5_000_000);
   assert.equal(finishedDep.assetStatus, 'Selesai');
 });
+
+test('formatLocationTransferSummary and parseLocationTransferSummary round-trip location transfers accurately', () => {
+  const summaryWithNotes = formatLocationTransferSummary(
+    'Gudang Utama',
+    'Kantor - Ruang Meeting',
+    'Untuk fasilitas rapat'
+  );
+  assert.equal(
+    summaryWithNotes,
+    'Perpindahan lokasi dari "Gudang Utama" ke "Kantor - Ruang Meeting" — Catatan: Untuk fasilitas rapat'
+  );
+
+  const parsedWithNotes = parseLocationTransferSummary(summaryWithNotes);
+  assert.deepEqual(parsedWithNotes, {
+    previousLocation: 'Gudang Utama',
+    newLocation: 'Kantor - Ruang Meeting',
+    notes: 'Untuk fasilitas rapat',
+    status: 'APPROVED',
+  });
+
+  const summaryNoNotes = formatLocationTransferSummary('Lantai 1', 'Kantor - Ruang Meeting');
+  const parsedNoNotes = parseLocationTransferSummary(summaryNoNotes);
+  assert.deepEqual(parsedNoNotes, {
+    previousLocation: 'Lantai 1',
+    newLocation: 'Kantor - Ruang Meeting',
+    notes: '',
+    status: 'APPROVED',
+  });
+
+  const draftSummary = formatLocationTransferSummary(
+    'PeTIK Depok - Dapur',
+    'PeTIK Depok - Asrama - Religius',
+    'Menunggu persetujuan',
+    true
+  );
+  assert.equal(
+    draftSummary,
+    'Draft perpindahan lokasi dari "PeTIK Depok - Dapur" ke "PeTIK Depok - Asrama - Religius" — Catatan: Menunggu persetujuan'
+  );
+  assert.deepEqual(parseLocationTransferSummary(draftSummary), {
+    previousLocation: 'PeTIK Depok - Dapur',
+    newLocation: 'PeTIK Depok - Asrama - Religius',
+    notes: 'Menunggu persetujuan',
+    status: 'DRAFT',
+  });
+});
+
+test('formatLeafLocationName extracts the last location segment and truncates over 10 words', () => {
+  assert.equal(formatLeafLocationName('PeTIK Depok - Asrama - Religius'), 'Religius');
+  assert.equal(formatLeafLocationName('PeTIK Depok - Dapur'), 'Dapur');
+  assert.equal(formatLeafLocationName('PeTIK Depok - Gedung PLN Pintar - Lab PSJ'), 'Lab PSJ');
+  assert.equal(formatLeafLocationName('PeTIK Depok'), 'PeTIK Depok');
+  assert.equal(
+    formatLeafLocationName(
+      'PeTIK Depok - Ruang Server Utama Gedung Satu Dua Tiga Empat Lima Enam Tujuh Delapan'
+    ),
+    'Ruang Server Utama Gedung Satu Dua Tiga Empat Lima Enam...'
+  );
+});
+
+test('buildAssetQrScanUrl and parseAssetQrScanParams generate a scannable browser URL and parse asset information accurately', () => {
+  const url = buildAssetQrScanUrl(
+    {
+      id: 7,
+      code: 'AST-0001',
+      name: 'Meja Meeting',
+      categoryName: 'Furnitur & Meubelair',
+      location: 'Kantor - Ruang Meeting',
+      purchaseDate: '2026-12-04',
+      purchaseSource: 'Tokopedia Official',
+      purchasePrice: 15_000_000,
+      warrantyPeriod: '1 Tahun',
+      specification: 'Kayu Jati 240x120cm',
+    },
+    'https://ais-dev-bsmips3626kh6elvbnggoy-1010505897105.asia-southeast1.run.app'
+  );
+
+  // Converts ais-dev- to public ais-pre- URL so smartphones can open it in browser
+  assert.match(
+    url,
+    /^https:\/\/ais-pre-bsmips3626kh6elvbnggoy-1010505897105\.asia-southeast1\.run\.app\/\?qr=1/
+  );
+  assert.equal(
+    formatAssetQrPayload(
+      {
+        id: 7,
+        code: 'AST-0001',
+        name: 'Meja Meeting',
+        categoryName: 'Furnitur & Meubelair',
+        location: 'Kantor - Ruang Meeting',
+        purchaseDate: '2026-12-04',
+        purchaseSource: 'Tokopedia Official',
+        purchasePrice: 15_000_000,
+        warrantyPeriod: '1 Tahun',
+        specification: 'Kayu Jati 240x120cm',
+      },
+      'https://ais-dev-bsmips3626kh6elvbnggoy-1010505897105.asia-southeast1.run.app'
+    ),
+    url
+  );
+
+  const parsedUrl = new URL(url);
+  const parsed = parseAssetQrScanParams(parsedUrl.search);
+  assert.ok(parsed);
+  assert.equal(parsed.id, 7);
+  assert.equal(parsed.code, 'AST-0001');
+  assert.equal(parsed.name, 'Meja Meeting');
+  assert.equal(parsed.categoryName, 'Furnitur & Meubelair');
+  assert.equal(parsed.location, 'Kantor - Ruang Meeting');
+  assert.equal(parsed.purchaseYear, '2026');
+  assert.equal(parsed.purchaseSource, 'Tokopedia Official');
+  assert.equal(parsed.warrantyPeriod, '1 Tahun');
+  assert.equal(parsed.purchasePrice, 15_000_000);
+  assert.equal(parsed.specification, 'Kayu Jati 240x120cm');
+  assert.match(
+    parsed.headlineSummary,
+    /Meja Meeting — Lokasi di Kantor - Ruang Meeting, Pembelian Tahun 2026/
+  );
+});
+
+test('buildHierarchicalLocationPath, inferLocationIconKey, buildLocationQrScanUrl, and parseLocationQrScanParams handle multi-level parent-child locations and QR payloads', () => {
+  const existing = [
+    { id: 1, name: 'PeTIK', parentId: 0 },
+    { id: 2, name: 'Kantor', parentId: 1 },
+  ];
+
+  // Root parent: PeTIK -> child: Kantor -> grandchild: Ruang Meeting
+  assert.equal(buildHierarchicalLocationPath('PeTIK', 0, existing, 1), 'PeTIK');
+  assert.equal(buildHierarchicalLocationPath('Kantor', 1, existing, 2), 'PeTIK - Kantor');
+  assert.equal(
+    buildHierarchicalLocationPath('Ruang Meeting', 2, existing, 3),
+    'PeTIK - Kantor - Ruang Meeting'
+  );
+
+  // Icon inference
+  assert.equal(inferLocationIconKey('Parkiran Motor'), 'parking');
+  assert.equal(inferLocationIconKey('Taman Depan'), 'park');
+  assert.equal(inferLocationIconKey('PeTIK - Kantor - Ruang Meeting'), 'meeting');
+
+  // Location QR scan URL & parser
+  const locQrUrl = buildLocationQrScanUrl(
+    {
+      id: 3,
+      name: 'Ruang Meeting',
+      fullPath: 'PeTIK - Kantor - Ruang Meeting',
+      description: 'Ruang rapat utama lantai 1',
+      iconKey: 'meeting',
+    },
+    [
+      {
+        code: 'AST-0001',
+        name: 'Meja Meeting',
+        categoryName: 'Furnitur',
+        purchaseDate: '2026-12-04',
+      },
+      {
+        code: 'AST-0002',
+        name: 'Proyektor Epson',
+        categoryName: 'Elektronik',
+        purchaseDate: '2026-11-15',
+      },
+    ],
+    'https://ais-dev-bsmips3626kh6elvbnggoy-1010505897105.asia-southeast1.run.app'
+  );
+
+  assert.match(
+    locQrUrl,
+    /^https:\/\/ais-pre-bsmips3626kh6elvbnggoy-1010505897105\.asia-southeast1\.run\.app\/\?qrloc=1/
+  );
+
+  const parsedLoc = parseLocationQrScanParams(new URL(locQrUrl).search);
+  assert.ok(parsedLoc);
+  assert.equal(parsedLoc.id, 3);
+  assert.equal(parsedLoc.name, 'Ruang Meeting');
+  assert.equal(parsedLoc.fullPath, 'PeTIK - Kantor - Ruang Meeting');
+  assert.equal(parsedLoc.parentPath, 'PeTIK - Kantor');
+  assert.equal(parsedLoc.iconKey, 'meeting');
+  assert.equal(parsedLoc.assets.length, 2);
+  assert.equal(parsedLoc.assets[0].code, 'AST-0001');
+  assert.equal(parsedLoc.assets[0].name, 'Meja Meeting');
+});
+
+
+

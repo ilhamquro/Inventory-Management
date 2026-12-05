@@ -1,9 +1,10 @@
 export type UserRole = 'ADMIN' | 'USER';
 export type AccountStatus = 'ACTIVE' | 'INACTIVE';
-export type StockStatus = 'Aman' | 'Menipis' | 'Habis';
+export type StockStatus = 'Healthy' | 'Warning' | 'Out of Stock';
 export type PurchaseStatus = 'Draft' | 'Confirmed' | 'Cancelled';
 export type TransactionType = 'IN' | 'OUT';
 export type TransactionSource = 'Manual' | 'Belanja Bulanan' | 'Penyesuaian';
+export type ItemType = 'Barang Habis Pakai' | 'Barang Lama Pakai';
 
 export interface AuthUser {
   id: number;
@@ -30,10 +31,10 @@ export interface InventoryItem {
   name: string;
   categoryId: number;
   categoryName: string;
+  itemType: ItemType;
   unit: string;
   currentStock: number;
   minimumStock: number;
-  location: string;
   description: string | null;
   isArchived: boolean;
   stockStatus: StockStatus;
@@ -85,6 +86,8 @@ export interface Purchase {
   totalAmount: number;
   itemCount: number;
   totalQuantity: number;
+  strukUrl: string | null;
+  receiptUrl: string | null;
   receiptFilename: string | null;
   receiptOriginalName: string | null;
   receiptMime: string | null;
@@ -117,7 +120,7 @@ export interface ActivityLog {
 
 export interface AppSettings {
   companyName: string;
-  defaultMinimumStock: number;
+  defaultMinimumStock?: number;
   currency: string;
   lowStockAlertEnabled: boolean;
   receiptMaxSizeMb: number;
@@ -128,6 +131,18 @@ export interface PaginationMeta {
   pageSize: number;
   total: number;
   totalPages: number;
+}
+
+export interface MonthlyRecapEntry {
+  month: string;
+  label: string;
+  FullMonthLabel: string;
+  stockIn: number;
+  stockInTransactionCount: number;
+  stockOut: number;
+  stockOutTransactionCount: number;
+  purchaseTotalAmount: number;
+  purchaseCount: number;
 }
 
 export interface DashboardSummary {
@@ -148,13 +163,17 @@ export interface DashboardSummary {
     label: string;
     stockIn: number;
     stockOut: number;
+    purchaseTotalAmount?: number;
+    purchaseCount?: number;
   }>;
+  monthlyRecaps?: MonthlyRecapEntry[];
   categoryDistribution: Array<{
     categoryName: string;
     itemCount: number;
     totalStock: number;
   }>;
   lowStockItems: InventoryItem[];
+  allItemsStatus?: InventoryItem[];
   recentActivities: ActivityLog[];
   recentTransactions: StockTransaction[];
 }
@@ -174,6 +193,30 @@ export interface AssetCategory {
   description: string | null;
   assetCount?: number;
   createdAt: string;
+}
+
+export type LocationIconKey =
+  | 'building'
+  | 'office'
+  | 'meeting'
+  | 'parking'
+  | 'park'
+  | 'warehouse'
+  | 'server'
+  | 'room';
+
+export interface AssetLocation {
+  id: number;
+  name: string;
+  parentId: number;
+  parentName?: string | null;
+  fullPath: string;
+  iconKey: LocationIconKey;
+  description: string;
+  assetCount: number;
+  totalAssetCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AssetDepreciationResult {
@@ -205,6 +248,8 @@ export interface FixedAsset {
   location: string;
   purchaseDate: string;
   purchasePrice: number;
+  purchaseSource: string;
+  warrantyPeriod: string;
   usefulLifeYears: number;
   residualValue: number;
   depreciationMethod: DepreciationMethod;
@@ -229,6 +274,20 @@ export interface AssetHistoryRecord {
   assetId: number;
   actionType: string;
   summary: string;
+  changedByName: string;
+  createdAt: string;
+}
+
+export interface AssetLocationHistoryRecord {
+  id: number;
+  assetId: number;
+  assetCode: string;
+  assetName: string;
+  categoryName: string;
+  previousLocation: string;
+  newLocation: string;
+  notes: string;
+  status: 'DRAFT' | 'APPROVED';
   changedByName: string;
   createdAt: string;
 }

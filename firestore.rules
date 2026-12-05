@@ -1,0 +1,829 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 3. Validation Blueprints (Anti-Update-Gap)
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'id',
+          'fullName',
+          'username',
+          'email',
+          'passwordHash',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'fullName',
+          'username',
+          'email',
+          'passwordHash',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.fullName is string &&
+        data.fullName.size() >= 2 &&
+        data.fullName.size() <= 120 &&
+        data.username is string &&
+        data.username.size() >= 3 &&
+        data.username.size() <= 40 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 150 &&
+        data.passwordHash is string &&
+        data.passwordHash.size() >= 1 &&
+        data.passwordHash.size() <= 256 &&
+        data.role is string &&
+        data.role.size() <= 10 &&
+        (data.role == 'ADMIN' || data.role == 'USER') &&
+        data.status is string &&
+        data.status.size() <= 12 &&
+        (data.status == 'ACTIVE' || data.status == 'INACTIVE') &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'createdAt']) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 80 &&
+        data.description is string &&
+        data.description.size() <= 250 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'itemType',
+          'unit',
+          'currentStock',
+          'minimumStock',
+          'description',
+          'isArchived',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'itemType',
+          'unit',
+          'currentStock',
+          'minimumStock',
+          'description',
+          'isArchived',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.code is string &&
+        data.code.size() >= 2 &&
+        data.code.size() <= 40 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 150 &&
+        data.categoryId is number &&
+        data.categoryId > 0 &&
+        data.categoryName is string &&
+        data.categoryName.size() >= 2 &&
+        data.categoryName.size() <= 80 &&
+        data.itemType is string &&
+        data.itemType.size() <= 40 &&
+        (data.itemType == 'Barang Habis Pakai' || data.itemType == 'Barang Lama Pakai') &&
+        data.unit is string &&
+        data.unit.size() >= 1 &&
+        data.unit.size() <= 30 &&
+        data.currentStock is number &&
+        data.currentStock >= 0 &&
+        data.minimumStock is number &&
+        data.minimumStock >= 0 &&
+        data.description is string &&
+        data.description.size() <= 500 &&
+        data.isArchived is bool &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id',
+          'transactionCode',
+          'itemId',
+          'itemCode',
+          'itemName',
+          'itemUnit',
+          'categoryName',
+          'type',
+          'quantity',
+          'stockBefore',
+          'stockAfter',
+          'transactionDate',
+          'source',
+          'description',
+          'purchaseId',
+          'purchaseNumber',
+          'createdById',
+          'createdByName',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'transactionCode',
+          'itemId',
+          'itemCode',
+          'itemName',
+          'itemUnit',
+          'categoryName',
+          'type',
+          'quantity',
+          'stockBefore',
+          'stockAfter',
+          'transactionDate',
+          'source',
+          'description',
+          'purchaseId',
+          'purchaseNumber',
+          'createdById',
+          'createdByName',
+          'createdAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.transactionCode is string &&
+        data.transactionCode.size() >= 2 &&
+        data.transactionCode.size() <= 50 &&
+        data.itemId is number &&
+        data.itemId > 0 &&
+        data.itemCode is string &&
+        data.itemCode.size() >= 2 &&
+        data.itemCode.size() <= 40 &&
+        data.itemName is string &&
+        data.itemName.size() >= 2 &&
+        data.itemName.size() <= 150 &&
+        data.itemUnit is string &&
+        data.itemUnit.size() >= 1 &&
+        data.itemUnit.size() <= 30 &&
+        data.categoryName is string &&
+        data.categoryName.size() >= 2 &&
+        data.categoryName.size() <= 80 &&
+        data.type is string &&
+        data.type.size() <= 10 &&
+        (data.type == 'IN' || data.type == 'OUT') &&
+        data.quantity is number &&
+        data.quantity > 0 &&
+        data.stockBefore is number &&
+        data.stockBefore >= 0 &&
+        data.stockAfter is number &&
+        data.stockAfter >= 0 &&
+        data.transactionDate is string &&
+        data.transactionDate.size() == 10 &&
+        data.source is string &&
+        data.source.size() <= 40 &&
+        data.description is string &&
+        data.description.size() <= 300 &&
+        data.purchaseId is number &&
+        data.purchaseNumber is string &&
+        data.purchaseNumber.size() <= 50 &&
+        data.createdById is number &&
+        data.createdByName is string &&
+        data.createdByName.size() <= 120 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40;
+    }
+
+    function isValidPurchase(data) {
+      return data.keys().hasAll([
+          'id',
+          'purchaseNumber',
+          'purchaseDate',
+          'supplierName',
+          'description',
+          'totalAmount',
+          'receiptUrl',
+          'receiptOriginalName',
+          'receiptMime',
+          'status',
+          'stockInGenerated',
+          'reversedAt',
+          'reversalReason',
+          'createdById',
+          'createdByName',
+          'confirmedById',
+          'confirmedByName',
+          'itemCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'purchaseNumber',
+          'purchaseDate',
+          'supplierName',
+          'description',
+          'totalAmount',
+          'strukUrl',
+          'receiptUrl',
+          'receiptOriginalName',
+          'receiptMime',
+          'status',
+          'stockInGenerated',
+          'reversedAt',
+          'reversalReason',
+          'createdById',
+          'createdByName',
+          'confirmedById',
+          'confirmedByName',
+          'itemCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.purchaseNumber is string &&
+        data.purchaseNumber.size() >= 2 &&
+        data.purchaseNumber.size() <= 50 &&
+        data.purchaseDate is string &&
+        data.purchaseDate.size() == 10 &&
+        data.supplierName is string &&
+        data.supplierName.size() >= 2 &&
+        data.supplierName.size() <= 150 &&
+        data.description is string &&
+        data.description.size() <= 500 &&
+        data.totalAmount is number &&
+        data.totalAmount >= 0 &&
+        (!('strukUrl' in data) || (data.strukUrl is string && data.strukUrl.size() <= 2000)) &&
+        data.receiptUrl is string &&
+        data.receiptUrl.size() <= 900000 &&
+        data.receiptOriginalName is string &&
+        data.receiptOriginalName.size() <= 160 &&
+        data.receiptMime is string &&
+        data.receiptMime.size() <= 60 &&
+        data.status is string &&
+        data.status.size() <= 20 &&
+        (data.status == 'Draft' || data.status == 'Confirmed' || data.status == 'Cancelled') &&
+        data.stockInGenerated is bool &&
+        data.reversedAt is string &&
+        data.reversedAt.size() <= 40 &&
+        data.reversalReason is string &&
+        data.reversalReason.size() <= 300 &&
+        data.createdById is number &&
+        data.createdByName is string &&
+        data.createdByName.size() <= 120 &&
+        data.confirmedById is number &&
+        data.confirmedByName is string &&
+        data.confirmedByName.size() <= 120 &&
+        data.itemCount is number &&
+        data.itemCount >= 0 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    function isValidPurchaseItem(data) {
+      return data.keys().hasAll([
+          'id',
+          'purchaseId',
+          'itemId',
+          'itemCode',
+          'itemName',
+          'quantity',
+          'unit',
+          'unitPrice',
+          'subtotal'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'purchaseId',
+          'itemId',
+          'itemCode',
+          'itemName',
+          'quantity',
+          'unit',
+          'unitPrice',
+          'subtotal'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.purchaseId is number &&
+        data.purchaseId > 0 &&
+        data.itemId is number &&
+        data.itemId > 0 &&
+        data.itemCode is string &&
+        data.itemCode.size() <= 40 &&
+        data.itemName is string &&
+        data.itemName.size() <= 150 &&
+        data.quantity is number &&
+        data.quantity > 0 &&
+        data.unit is string &&
+        data.unit.size() <= 30 &&
+        data.unitPrice is number &&
+        data.unitPrice >= 0 &&
+        data.subtotal is number &&
+        data.subtotal >= 0;
+    }
+
+    function isValidAssetCategory(data) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'defaultDepreciable',
+          'defaultUsefulLifeYears',
+          'description',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'defaultDepreciable',
+          'defaultUsefulLifeYears',
+          'description',
+          'createdAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 100 &&
+        data.defaultDepreciable is bool &&
+        data.defaultUsefulLifeYears is number &&
+        data.defaultUsefulLifeYears >= 0 &&
+        data.description is string &&
+        data.description.size() <= 300 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40;
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'specification',
+          'location',
+          'purchaseDate',
+          'purchasePrice',
+          'usefulLifeYears',
+          'residualValue',
+          'depreciationMethod',
+          'isDepreciable',
+          'isArchived',
+          'createdById',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'specification',
+          'location',
+          'purchaseDate',
+          'purchasePrice',
+          'purchaseSource',
+          'warrantyPeriod',
+          'usefulLifeYears',
+          'residualValue',
+          'depreciationMethod',
+          'isDepreciable',
+          'isArchived',
+          'createdById',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.code is string &&
+        data.code.size() >= 2 &&
+        data.code.size() <= 50 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 160 &&
+        data.categoryId is number &&
+        data.categoryId > 0 &&
+        data.categoryName is string &&
+        data.categoryName.size() >= 2 &&
+        data.categoryName.size() <= 100 &&
+        data.specification is string &&
+        data.specification.size() <= 600 &&
+        data.location is string &&
+        data.location.size() >= 1 &&
+        data.location.size() <= 200 &&
+        data.purchaseDate is string &&
+        data.purchaseDate.size() == 10 &&
+        data.purchasePrice is number &&
+        data.purchasePrice >= 0 &&
+        (!('purchaseSource' in data) || (data.purchaseSource is string && data.purchaseSource.size() <= 150)) &&
+        (!('warrantyPeriod' in data) || (data.warrantyPeriod is string && data.warrantyPeriod.size() <= 100)) &&
+        data.usefulLifeYears is number &&
+        data.usefulLifeYears >= 0 &&
+        data.residualValue is number &&
+        data.residualValue >= 0 &&
+        data.depreciationMethod is string &&
+        data.depreciationMethod.size() <= 30 &&
+        (data.depreciationMethod == 'STRAIGHT_LINE' || data.depreciationMethod == 'DECLINING_BALANCE') &&
+        data.isDepreciable is bool &&
+        data.isArchived is bool &&
+        data.createdById is number &&
+        data.createdByName is string &&
+        data.createdByName.size() <= 120 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    function isValidAssetLocation(data) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'parentId',
+          'fullPath',
+          'iconKey',
+          'description',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'parentId',
+          'fullPath',
+          'iconKey',
+          'description',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 100 &&
+        data.parentId is number &&
+        data.parentId >= 0 &&
+        data.fullPath is string &&
+        data.fullPath.size() >= 1 &&
+        data.fullPath.size() <= 200 &&
+        data.iconKey is string &&
+        data.iconKey.size() <= 30 &&
+        data.description is string &&
+        data.description.size() <= 300 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    function isValidAssetHistory(data) {
+      return data.keys().hasAll([
+          'id',
+          'assetId',
+          'actionType',
+          'summary',
+          'changedById',
+          'changedByName',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'assetId',
+          'actionType',
+          'summary',
+          'changedById',
+          'changedByName',
+          'createdAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.assetId is number &&
+        data.assetId > 0 &&
+        data.actionType is string &&
+        data.actionType.size() <= 40 &&
+        data.summary is string &&
+        data.summary.size() <= 500 &&
+        data.changedById is number &&
+        data.changedByName is string &&
+        data.changedByName.size() <= 120 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'userName',
+          'actionType',
+          'module',
+          'objectName',
+          'objectId',
+          'description',
+          'previousJson',
+          'newJson',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'userId',
+          'userName',
+          'actionType',
+          'module',
+          'objectName',
+          'objectId',
+          'description',
+          'previousJson',
+          'newJson',
+          'createdAt'
+        ]) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.userId is number &&
+        data.userName is string &&
+        data.userName.size() <= 120 &&
+        data.actionType is string &&
+        data.actionType.size() <= 40 &&
+        data.module is string &&
+        data.module.size() <= 60 &&
+        data.objectName is string &&
+        data.objectName.size() <= 180 &&
+        data.objectId is string &&
+        data.objectId.size() <= 60 &&
+        data.description is string &&
+        data.description.size() <= 600 &&
+        data.previousJson is string &&
+        data.previousJson.size() <= 4000 &&
+        data.newJson is string &&
+        data.newJson.size() <= 4000 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 40;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['id', 'key', 'value', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'key', 'value', 'updatedAt']) &&
+        data.id is number &&
+        data.id > 0 &&
+        data.key is string &&
+        data.key.size() >= 1 &&
+        data.key.size() <= 80 &&
+        data.value is string &&
+        data.value.size() <= 500 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 40;
+    }
+
+    // 4. Collection Match Blocks
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(userId) && isValidUser(incoming());
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'username',
+          'email',
+          'passwordHash',
+          'role',
+          'status',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(categoryId) && isValidCategory(incoming());
+      allow update: if isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description']);
+      allow delete: if isValidId(categoryId);
+    }
+
+    match /items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(itemId) && isValidItem(incoming());
+      allow update: if isValidId(itemId) &&
+        isValidItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'itemType',
+          'unit',
+          'currentStock',
+          'minimumStock',
+          'description',
+          'isArchived',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId);
+    }
+
+    match /stock_transactions/{transactionId} {
+      allow get: if isValidId(transactionId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(transactionId) && isValidTransaction(incoming());
+      allow update: if false;
+      allow delete: if isValidId(transactionId);
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(purchaseId) && isValidPurchase(incoming());
+      allow update: if isValidId(purchaseId) &&
+        isValidPurchase(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'purchaseDate',
+          'supplierName',
+          'description',
+          'totalAmount',
+          'strukUrl',
+          'receiptUrl',
+          'receiptOriginalName',
+          'receiptMime',
+          'status',
+          'stockInGenerated',
+          'reversedAt',
+          'reversalReason',
+          'confirmedById',
+          'confirmedByName',
+          'itemCount',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(purchaseId);
+    }
+
+    match /purchase_items/{purchaseItemId} {
+      allow get: if isValidId(purchaseItemId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(purchaseItemId) && isValidPurchaseItem(incoming());
+      allow update: if isValidId(purchaseItemId) &&
+        isValidPurchaseItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'itemId',
+          'itemCode',
+          'itemName',
+          'quantity',
+          'unit',
+          'unitPrice',
+          'subtotal'
+        ]);
+      allow delete: if isValidId(purchaseItemId);
+    }
+
+    match /asset_categories/{assetCategoryId} {
+      allow get: if isValidId(assetCategoryId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(assetCategoryId) && isValidAssetCategory(incoming());
+      allow update: if isValidId(assetCategoryId) &&
+        isValidAssetCategory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'defaultDepreciable',
+          'defaultUsefulLifeYears',
+          'description'
+        ]);
+      allow delete: if isValidId(assetCategoryId);
+    }
+
+    match /asset_locations/{locationId} {
+      allow get: if isValidId(locationId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(locationId) && isValidAssetLocation(incoming());
+      allow update: if isValidId(locationId) &&
+        isValidAssetLocation(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'parentId',
+          'fullPath',
+          'iconKey',
+          'description',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(locationId);
+    }
+
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(assetId) && isValidAsset(incoming());
+      allow update: if isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code',
+          'name',
+          'categoryId',
+          'categoryName',
+          'specification',
+          'location',
+          'purchaseDate',
+          'purchasePrice',
+          'purchaseSource',
+          'warrantyPeriod',
+          'usefulLifeYears',
+          'residualValue',
+          'depreciationMethod',
+          'isDepreciable',
+          'isArchived',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(assetId);
+    }
+
+    match /asset_histories/{historyId} {
+      allow get: if isValidId(historyId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(historyId) && isValidAssetHistory(incoming());
+      allow update: if false;
+      allow delete: if isValidId(historyId);
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(logId) && isValidActivityLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /app_settings/{settingKey} {
+      allow get: if isValidId(settingKey);
+      allow list: if resource.data.id > 0;
+      allow create: if isValidId(settingKey) && isValidSetting(incoming());
+      allow update: if isValidId(settingKey) &&
+        isValidSetting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().key == existing().key &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

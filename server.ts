@@ -2,17 +2,10 @@ import 'dotenv/config';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { createDatabase } from './src/server/db.ts';
-import { createApiApp } from './src/server/app.ts';
 
 async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
-  const dataDir = path.resolve(process.cwd(), 'data');
-  const dbPath = path.join(dataDir, 'inventory.db');
-  const uploadsDir = path.join(dataDir, 'uploads');
-
-  const db = createDatabase(dbPath, uploadsDir);
-  const app = createApiApp(db, uploadsDir);
+  const app = express();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -29,7 +22,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`InventarisPro server listening on http://0.0.0.0:${PORT}`);
+    console.log(`INVENTIK server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

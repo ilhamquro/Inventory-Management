@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Application user account (ADMIN or USER role).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "description": "Numeric user ID." },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "passwordHash": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "role": { "type": "string", "enum": ["ADMIN", "USER"], "maxLength": 10 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"], "maxLength": 12 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "fullName", "username", "email", "passwordHash", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Inventory item category (Alat Tulis Kantor, Kebersihan, Elektronik, Pantry).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "description": "Numeric category ID." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "description", "createdAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Operational inventory item managed via Stock In and Stock Out.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "categoryId": { "type": "number" },
+        "categoryName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "itemType": { "type": "string", "enum": ["Barang Habis Pakai", "Barang Lama Pakai"], "maxLength": 40 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "currentStock": { "type": "number" },
+        "minimumStock": { "type": "number" },
+        "description": { "type": "string", "maxLength": 500 },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "code",
+        "name",
+        "categoryId",
+        "categoryName",
+        "itemType",
+        "unit",
+        "currentStock",
+        "minimumStock",
+        "description",
+        "isArchived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockTransaction": {
+      "title": "StockTransaction",
+      "description": "Stock In or Stock Out transaction record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "transactionCode": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "itemId": { "type": "number" },
+        "itemCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "itemUnit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "categoryName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["IN", "OUT"], "maxLength": 10 },
+        "quantity": { "type": "number" },
+        "stockBefore": { "type": "number" },
+        "stockAfter": { "type": "number" },
+        "transactionDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "source": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 300 },
+        "purchaseId": { "type": "number" },
+        "purchaseNumber": { "type": "string", "maxLength": 50 },
+        "createdById": { "type": "number" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "transactionCode",
+        "itemId",
+        "itemCode",
+        "itemName",
+        "itemUnit",
+        "categoryName",
+        "type",
+        "quantity",
+        "stockBefore",
+        "stockAfter",
+        "transactionDate",
+        "source",
+        "description",
+        "purchaseId",
+        "purchaseNumber",
+        "createdById",
+        "createdByName",
+        "createdAt"
+      ]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Monthly purchase header record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "purchaseNumber": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "purchaseDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "supplierName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 500 },
+        "totalAmount": { "type": "number" },
+        "strukUrl": { "type": "string", "maxLength": 2000, "description": "Cloudinary secure_url of the receipt image." },
+        "receiptUrl": { "type": "string", "maxLength": 2000 },
+        "receiptOriginalName": { "type": "string", "maxLength": 160 },
+        "receiptMime": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["Draft", "Confirmed", "Cancelled"], "maxLength": 20 },
+        "stockInGenerated": { "type": "boolean" },
+        "reversedAt": { "type": "string", "maxLength": 40 },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "createdById": { "type": "number" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "confirmedById": { "type": "number" },
+        "confirmedByName": { "type": "string", "maxLength": 120 },
+        "itemCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "purchaseNumber",
+        "purchaseDate",
+        "supplierName",
+        "description",
+        "totalAmount",
+        "status",
+        "stockInGenerated",
+        "createdById",
+        "createdByName",
+        "itemCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PurchaseItemRecord": {
+      "title": "PurchaseItemRecord",
+      "description": "Line item belonging to a monthly purchase.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "purchaseId": { "type": "number" },
+        "itemId": { "type": "number" },
+        "itemCode": { "type": "string", "maxLength": 40 },
+        "itemName": { "type": "string", "maxLength": 150 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "unitPrice": { "type": "number" },
+        "subtotal": { "type": "number" }
+      },
+      "required": ["id", "purchaseId", "itemId", "itemCode", "itemName", "quantity", "unit", "unitPrice", "subtotal"]
+    },
+    "AssetCategoryRecord": {
+      "title": "AssetCategoryRecord",
+      "description": "Fixed asset category with default depreciation parameters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "defaultDepreciable": { "type": "boolean" },
+        "defaultUsefulLifeYears": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "defaultDepreciable", "defaultUsefulLifeYears", "description", "createdAt"]
+    },
+    "FixedAssetRecord": {
+      "title": "FixedAssetRecord",
+      "description": "Organizational fixed asset record in Inventori Aset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "categoryId": { "type": "number" },
+        "categoryName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "specification": { "type": "string", "maxLength": 600 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "purchaseDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "purchasePrice": { "type": "number" },
+        "purchaseSource": { "type": "string", "maxLength": 150, "description": "Tempat pembelian aset (toko/supplier/platform)." },
+        "warrantyPeriod": { "type": "string", "maxLength": 100, "description": "Masa garansi aset (misal: 1 Tahun, 24 Bulan, Tidak Ada)." },
+        "usefulLifeYears": { "type": "number" },
+        "residualValue": { "type": "number" },
+        "depreciationMethod": { "type": "string", "enum": ["STRAIGHT_LINE", "DECLINING_BALANCE"], "maxLength": 30 },
+        "isDepreciable": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "createdById": { "type": "number" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "code",
+        "name",
+        "categoryId",
+        "categoryName",
+        "specification",
+        "location",
+        "purchaseDate",
+        "purchasePrice",
+        "usefulLifeYears",
+        "residualValue",
+        "depreciationMethod",
+        "isDepreciable",
+        "isArchived",
+        "createdById",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssetHistoryRecord": {
+      "title": "AssetHistoryRecord",
+      "description": "Audit modification history of a fixed asset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "assetId": { "type": "number" },
+        "actionType": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "changedById": { "type": "number" },
+        "changedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "assetId", "actionType", "summary", "changedById", "changedByName", "createdAt"]
+    },
+    "ActivityLogRecord": {
+      "title": "ActivityLogRecord",
+      "description": "Immutable activity audit trail record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "userId": { "type": "number" },
+        "userName": { "type": "string", "maxLength": 120 },
+        "actionType": { "type": "string", "maxLength": 40 },
+        "module": { "type": "string", "maxLength": 60 },
+        "objectName": { "type": "string", "maxLength": 180 },
+        "objectId": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 600 },
+        "previousJson": { "type": "string", "maxLength": 4000 },
+        "newJson": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "userName", "actionType", "module", "objectName", "objectId", "description", "previousJson", "newJson", "createdAt"]
+    },
+    "AppSettingRecord": {
+      "title": "AppSettingRecord",
+      "description": "Global application setting key-value pair.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "value": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "key", "value", "updatedAt"]
+    },
+    "AssetLocationRecord": {
+      "title": "AssetLocationRecord",
+      "description": "Hierarchical asset location record supporting parent-child relationships (e.g. PeTIK -> Kantor -> Ruang Meeting).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "parentId": { "type": "number", "description": "0 for root/parent locations, or ID of parent location." },
+        "fullPath": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "iconKey": { "type": "string", "maxLength": 30 },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "parentId", "fullPath", "iconKey", "description", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Application user accounts."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Inventory item categories."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Operational inventory items."
+    },
+    "/stock_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/StockTransaction" },
+      "description": "Stock In and Stock Out transactions."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseRecord" },
+      "description": "Monthly purchase headers."
+    },
+    "/purchase_items/{purchaseItemId}": {
+      "schema": { "$ref": "#/entities/PurchaseItemRecord" },
+      "description": "Line items for monthly purchases."
+    },
+    "/asset_categories/{assetCategoryId}": {
+      "schema": { "$ref": "#/entities/AssetCategoryRecord" },
+      "description": "Fixed asset categories."
+    },
+    "/asset_locations/{locationId}": {
+      "schema": { "$ref": "#/entities/AssetLocationRecord" },
+      "description": "Hierarchical asset locations."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/FixedAssetRecord" },
+      "description": "Fixed assets in Inventori Aset."
+    },
+    "/asset_histories/{historyId}": {
+      "schema": { "$ref": "#/entities/AssetHistoryRecord" },
+      "description": "Fixed asset change history entries."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogRecord" },
+      "description": "System-wide activity audit logs."
+    },
+    "/app_settings/{settingKey}": {
+      "schema": { "$ref": "#/entities/AppSettingRecord" },
+      "description": "Global application and depreciation settings."
+    }
+  }
+}

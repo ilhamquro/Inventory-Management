@@ -100,7 +100,7 @@ export function SettingsPage({ settings, onSettingsUpdated, onToast }: SettingsP
         <div className="pb-4 border-b border-slate-100">
           <h2 className="text-base font-semibold text-slate-900">Pengaturan Umum Aplikasi</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Konfigurasi identitas instansi, batas stok minimum standar, dan batas unggah struk.
+            Konfigurasi identitas instansi, notifikasi peringatan stok, dan batas unggah struk.
           </p>
         </div>
 
@@ -119,45 +119,22 @@ export function SettingsPage({ settings, onSettingsUpdated, onToast }: SettingsP
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="set-minstock" className="block text-xs font-semibold text-slate-700 mb-1">
-                Minimum Stok Default <span className="text-red-500">*</span>
-              </label>
-              <input
-                id="set-minstock"
-                type="number"
-                min={1}
-                max={1000}
-                value={form.defaultMinimumStock}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, defaultMinimumStock: Number(e.target.value) || 7 }))
-                }
-                required
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Digunakan sebagai nilai awal saat menambah barang baru (standar: 7).
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="set-maxmb" className="block text-xs font-semibold text-slate-700 mb-1">
-                Maksimal Ukuran Struk (MB)
-              </label>
-              <input
-                id="set-maxmb"
-                type="number"
-                min={1}
-                max={10}
-                value={form.receiptMaxSizeMb}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, receiptMaxSizeMb: Number(e.target.value) || 5 }))
-                }
-                required
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-              />
-            </div>
+          <div>
+            <label htmlFor="set-maxmb" className="block text-xs font-semibold text-slate-700 mb-1">
+              Maksimal Ukuran Struk (MB)
+            </label>
+            <input
+              id="set-maxmb"
+              type="number"
+              min={1}
+              max={10}
+              value={form.receiptMaxSizeMb}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, receiptMaxSizeMb: Number(e.target.value) || 5 }))
+              }
+              required
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+            />
           </div>
 
           <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-1 cursor-pointer">
@@ -262,3 +239,5 @@ export function SettingsPage({ settings, onSettingsUpdated, onToast }: SettingsP
     </div>
   );
 }
+
+

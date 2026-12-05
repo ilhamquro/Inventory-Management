@@ -18,6 +18,7 @@ import type {
   AuthUser,
   Category,
   InventoryItem,
+  ItemType,
   PaginationMeta,
   StockTransaction,
 } from '../shared/types';
@@ -32,7 +33,6 @@ import {
 
 interface ItemsPageProps {
   user: AuthUser;
-  defaultMinimumStock: number;
   initialInspectItemId: number | null;
   onClearInspectItem: () => void;
   onDataChanged: () => void;
@@ -43,16 +43,15 @@ interface ItemFormState {
   code: string;
   name: string;
   categoryId: string;
+  itemType: ItemType;
   unit: string;
   initialStock: string;
   minimumStock: string;
-  location: string;
   description: string;
 }
 
 export function ItemsPage({
   user,
-  defaultMinimumStock,
   initialInspectItemId,
   onClearInspectItem,
   onDataChanged,
@@ -73,6 +72,7 @@ export function ItemsPage({
 
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [itemTypeFilter, setItemTypeFilter] = useState('');
   const [stockStatus, setStockStatus] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [sortBy, setSortBy] = useState('code');
@@ -88,10 +88,10 @@ export function ItemsPage({
     code: 'BRG-0001',
     name: '',
     categoryId: '',
+    itemType: 'Barang Habis Pakai',
     unit: 'Pcs',
     initialStock: '0',
-    minimumStock: String(defaultMinimumStock || 7),
-    location: '',
+    minimumStock: '',
     description: '',
   });
 
@@ -118,6 +118,7 @@ export function ItemsPage({
         query: {
           search,
           categoryId,
+          itemType: itemTypeFilter,
           stockStatus,
           includeArchived,
           sortBy,
@@ -136,7 +137,7 @@ export function ItemsPage({
     } finally {
       setLoading(false);
     }
-  }, [search, categoryId, stockStatus, includeArchived, sortBy, sortDir, page, onToast]);
+  }, [search, categoryId, itemTypeFilter, stockStatus, includeArchived, sortBy, sortDir, page, onToast]);
 
   const handleExportExcel = async () => {
     setExportingExcel(true);
@@ -145,6 +146,7 @@ export function ItemsPage({
         query: {
           search,
           categoryId,
+          itemType: itemTypeFilter,
           stockStatus,
           includeArchived,
           sortBy,
@@ -213,10 +215,10 @@ export function ItemsPage({
       code: nextAutoCode || 'BRG-0001',
       name: '',
       categoryId: categories[0] ? String(categories[0].id) : '',
+      itemType: 'Barang Habis Pakai',
       unit: 'Pcs',
       initialStock: '0',
-      minimumStock: String(defaultMinimumStock || 7),
-      location: '',
+      minimumStock: '',
       description: '',
     });
     setFormOpen(true);
@@ -229,10 +231,10 @@ export function ItemsPage({
       code: item.code,
       name: item.name,
       categoryId: String(item.categoryId),
+      itemType: item.itemType,
       unit: item.unit,
       initialStock: String(item.currentStock),
       minimumStock: String(item.minimumStock),
-      location: item.location,
       description: item.description || '',
     });
     setFormOpen(true);
@@ -242,7 +244,14 @@ export function ItemsPage({
     e.preventDefault();
     setFormError(null);
 
-    if (!form.code.trim() || !form.name.trim() || !form.categoryId || !form.unit.trim() || !form.location.trim()) {
+    if (
+      !form.code.trim() ||
+      !form.name.trim() ||
+      !form.categoryId ||
+      !form.itemType ||
+      !form.unit.trim() ||
+      form.minimumStock.trim() === ''
+    ) {
       setFormError('Semua kolom bertanda bintang (*) wajib diisi.');
       return;
     }
@@ -267,9 +276,9 @@ export function ItemsPage({
             code: form.code.trim(),
             name: form.name.trim(),
             categoryId: Number(form.categoryId),
+            itemType: form.itemType,
             unit: form.unit.trim(),
             minimumStock: minStockNum,
-            location: form.location.trim(),
             description: form.description.trim() || undefined,
           },
         });
@@ -281,10 +290,10 @@ export function ItemsPage({
             code: form.code.trim(),
             name: form.name.trim(),
             categoryId: Number(form.categoryId),
+            itemType: form.itemType,
             unit: form.unit.trim(),
             initialStock: initStockNum,
             minimumStock: minStockNum,
-            location: form.location.trim(),
             description: form.description.trim() || undefined,
           },
         });
@@ -363,7 +372,7 @@ export function ItemsPage({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Cari kode, nama, atau lokasi..."
+              placeholder="Cari kode, nama, atau jenis barang..."
               aria-label="Cari barang"
               className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
@@ -387,6 +396,20 @@ export function ItemsPage({
           </select>
 
           <select
+            value={itemTypeFilter}
+            onChange={(e) => {
+              setItemTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter jenis barang"
+            className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+          >
+            <option value="">Semua Jenis Barang</option>
+            <option value="Barang Habis Pakai">Barang Habis Pakai</option>
+            <option value="Barang Lama Pakai">Barang Lama Pakai</option>
+          </select>
+
+          <select
             value={stockStatus}
             onChange={(e) => {
               setStockStatus(e.target.value);
@@ -396,9 +419,9 @@ export function ItemsPage({
             className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
           >
             <option value="">Semua Status</option>
-            <option value="Aman">Aman</option>
-            <option value="Menipis">Stok Menipis</option>
-            <option value="Habis">Stok Habis</option>
+            <option value="Healthy">Healthy</option>
+            <option value="Warning">Warning</option>
+            <option value="Out of Stock">Out of Stock</option>
           </select>
 
           <label className="inline-flex items-center gap-2 text-xs text-slate-600 px-2 py-1.5 cursor-pointer select-none">
@@ -492,6 +515,15 @@ export function ItemsPage({
                       Kategori <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
+                  <th className="px-4 py-3 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('itemType')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Jenis Barang <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
                   <th className="px-4 py-3 whitespace-nowrap">Satuan</th>
                   <th className="px-4 py-3 whitespace-nowrap text-right">
                     <button
@@ -503,7 +535,6 @@ export function ItemsPage({
                     </button>
                   </th>
                   <th className="px-4 py-3 whitespace-nowrap text-right">Minimum</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Lokasi</th>
                   <th className="px-4 py-3 whitespace-nowrap">Status Stok</th>
                   <th className="px-4 py-3 whitespace-nowrap text-right">Aksi</th>
                 </tr>
@@ -528,6 +559,17 @@ export function ItemsPage({
                       </div>
                     </td>
                     <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{item.categoryName}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                          item.itemType === 'Barang Habis Pakai'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                            : 'bg-blue-50 text-blue-800 border border-blue-200/80'
+                        }`}
+                      >
+                        {item.itemType}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{item.unit}</td>
                     <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
                       {formatNumberID(item.currentStock)}
@@ -535,7 +577,6 @@ export function ItemsPage({
                     <td className="px-4 py-3 text-right font-mono text-slate-500 tabular-nums">
                       {formatNumberID(item.minimumStock)}
                     </td>
-                    <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{item.location}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <StockStatusTag status={item.stockStatus} />
                     </td>
@@ -599,7 +640,7 @@ export function ItemsPage({
         subtitle={
           editingItem
             ? 'Perbarui detail informasi barang. Stok saat ini hanya berubah melalui Stock In / Stock Out.'
-            : 'ID / Kode Barang telah terisi otomatis oleh sistem.'
+            : 'ID / Kode Barang telah terisi otomatis oleh sistem. Isi jenis barang dan minimum stok sesuai kebutuhan barang.'
         }
       >
         <form onSubmit={handleSaveItem} className="space-y-4">
@@ -663,6 +704,22 @@ export function ItemsPage({
             />
           </div>
 
+          <div>
+            <label htmlFor="item-type" className="block text-xs font-semibold text-slate-700 mb-1">
+              Jenis Barang <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="item-type"
+              value={form.itemType}
+              onChange={(e) => setForm((f) => ({ ...f, itemType: e.target.value as ItemType }))}
+              required
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            >
+              <option value="Barang Habis Pakai">Barang Habis Pakai</option>
+              <option value="Barang Lama Pakai">Barang Lama Pakai</option>
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label htmlFor="item-unit" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -720,25 +777,11 @@ export function ItemsPage({
                 step={1}
                 value={form.minimumStock}
                 onChange={(e) => setForm((f) => ({ ...f, minimumStock: e.target.value }))}
+                placeholder="Contoh: 5"
                 required
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
             </div>
-          </div>
-
-          <div>
-            <label htmlFor="item-location" className="block text-xs font-semibold text-slate-700 mb-1">
-              Lokasi Penyimpanan <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="item-location"
-              type="text"
-              value={form.location}
-              onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))}
-              placeholder="Contoh: Rak A-04"
-              required
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            />
           </div>
 
           <div>
@@ -785,7 +828,7 @@ export function ItemsPage({
         open={detailLoading || detailData !== null}
         onClose={() => setDetailData(null)}
         title={detailData ? `${detailData.item.name} (${detailData.item.code})` : 'Memuat Detail...'}
-        subtitle={detailData ? `${detailData.item.categoryName} · Lokasi: ${detailData.item.location}` : undefined}
+        subtitle={detailData ? `${detailData.item.categoryName} · Jenis: ${detailData.item.itemType}` : undefined}
         size="lg"
       >
         {detailLoading || !detailData ? (

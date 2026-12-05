@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownToLine,
+  ArrowRightLeft,
   ArrowUpFromLine,
   Bell,
   Boxes,
@@ -11,6 +12,7 @@ import {
   FileBarChart2,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Menu,
   Package,
   PanelLeftClose,
@@ -21,13 +23,17 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { calculateRestockNeeded } from '../shared/inventoryRules';
 import type { AuthUser, InventoryItem } from '../shared/types';
 import { StockStatusTag } from './ui/CommonUI';
 
 export type NavPageKey =
   | 'dashboard'
   | 'items'
+  | 'asset-dashboard'
   | 'assets'
+  | 'asset-locations'
+  | 'asset-movements'
   | 'stock-in'
   | 'stock-out'
   | 'purchases'
@@ -40,27 +46,33 @@ interface NavItemDef {
   key: NavPageKey;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: 'DASHBOARD' | 'BUSINESS' | 'ADMIN';
+  group: 'BUSINESS' | 'ASSET' | 'ADMIN';
   adminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItemDef[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'DASHBOARD' },
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'BUSINESS' },
   { key: 'purchases', label: 'Belanja Bulanan', icon: ShoppingCart, group: 'BUSINESS' },
   { key: 'items', label: 'Data Barang', icon: Package, group: 'BUSINESS' },
-  { key: 'assets', label: 'Inventori Aset', icon: Building2, group: 'BUSINESS' },
   { key: 'stock-in', label: 'Stock In', icon: ArrowDownToLine, group: 'BUSINESS' },
   { key: 'stock-out', label: 'Stock Out', icon: ArrowUpFromLine, group: 'BUSINESS' },
   { key: 'reports', label: 'Rekap Data', icon: FileBarChart2, group: 'BUSINESS' },
-  { key: 'activity-log', label: 'Activity Log', icon: Activity, group: 'BUSINESS' },
+  { key: 'asset-dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'ASSET' },
+  { key: 'assets', label: 'Data Asset', icon: Building2, group: 'ASSET' },
+  { key: 'asset-locations', label: 'Lokasi', icon: MapPin, group: 'ASSET' },
+  { key: 'asset-movements', label: 'Perpindahan', icon: ArrowRightLeft, group: 'ASSET' },
   { key: 'users', label: 'Manajemen Pengguna', icon: Users, group: 'ADMIN', adminOnly: true },
+  { key: 'activity-log', label: 'Activity Log', icon: Activity, group: 'ADMIN' },
   { key: 'settings', label: 'Pengaturan', icon: Settings, group: 'ADMIN', adminOnly: true },
 ];
 
 export const PAGE_TITLES: Record<NavPageKey, string> = {
   dashboard: 'Dashboard',
   items: 'Data Barang',
-  assets: 'Inventori Aset',
+  'asset-dashboard': 'Dashboard Asset',
+  assets: 'Data Asset',
+  'asset-locations': 'Lokasi Asset',
+  'asset-movements': 'Perpindahan Asset',
   'stock-in': 'Stock In',
   'stock-out': 'Stock Out',
   purchases: 'Belanja Bulanan',
@@ -132,10 +144,10 @@ export function LayoutShell({
     setCollapsedGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
   };
 
-  const groups: Array<{ key: 'DASHBOARD' | 'BUSINESS' | 'ADMIN'; title: string }> = [
-    { key: 'DASHBOARD', title: 'DASHBOARD' },
-    { key: 'BUSINESS', title: 'INVENTARIS & BISNIS' },
-    ...(user.role === 'ADMIN' ? [{ key: 'ADMIN' as const, title: 'ADMINISTRASI' }] : []),
+  const groups: Array<{ key: 'BUSINESS' | 'ASSET' | 'ADMIN'; title: string }> = [
+    { key: 'BUSINESS', title: 'INVENTARIS & OPERASIONAL' },
+    { key: 'ASSET', title: 'ASSET' },
+    { key: 'ADMIN', title: 'ADMINISTRASI' },
   ];
 
   const renderSidebarContent = (isMobile = false) => {
@@ -250,7 +262,7 @@ export function LayoutShell({
                   INVENTIK
                 </p>
                 <p className="text-[11px] font-medium text-slate-500 truncate">
-                  {companyName || 'Web Inventoris PeTIK Depok'}
+                  {companyName || 'Web Inventaris PeTIK Depok'}
                 </p>
               </div>
             )}
@@ -318,7 +330,7 @@ export function LayoutShell({
                     INVENTIK
                   </p>
                   <p className="text-[11px] font-medium text-slate-500 truncate">
-                    {companyName || 'Web Inventoris PeTIK Depok'}
+                    {companyName || 'Web Inventaris PeTIK Depok'}
                   </p>
                 </div>
               </div>
@@ -337,24 +349,24 @@ export function LayoutShell({
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         {/* Topbar matching Reference Image */}
-        <header className="h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200/70 px-4 sm:px-7 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200/70 px-3 sm:px-7 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate tracking-tight">
+            <h1 className="text-base sm:text-xl font-bold text-slate-900 truncate tracking-tight">
               {PAGE_TITLES[activePage]}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
             {/* Circular Notification Bell Button */}
             <div className="relative" ref={notifRef}>
               <button
@@ -376,7 +388,7 @@ export function LayoutShell({
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-lg overflow-hidden z-40">
+                <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-lg overflow-hidden z-40">
                   <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                     <div>
                       <p className="text-sm font-semibold text-slate-900">Peringatan Stok</p>
@@ -399,34 +411,50 @@ export function LayoutShell({
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                     {alerts.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500">
-                        Seluruh stok barang berada pada batas aman.
+                        Tidak ada notifikasi terbaru
                       </div>
                     ) : (
-                      alerts.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setNotifOpen(false);
-                            onInspectItem(item.id);
-                          }}
-                          className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
-                              {item.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                              Sisa:{' '}
-                              <strong className="text-slate-800">
-                                {item.currentStock} {item.unit}
-                              </strong>{' '}
-                              · Min: {item.minimumStock}
-                            </p>
-                          </div>
-                          <StockStatusTag status={item.stockStatus} />
-                        </button>
-                      ))
+                      alerts.map((item) => {
+                        const restockQty = calculateRestockNeeded(
+                          item.currentStock,
+                          item.minimumStock
+                        );
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onInspectItem(item.id);
+                            }}
+                            className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex flex-col gap-1"
+                          >
+                            <div className="flex items-center justify-between gap-3 w-full">
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-900 truncate">
+                                  {item.name}
+                                </p>
+                                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                  Sisa:{' '}
+                                  <strong className="text-slate-800">
+                                    {item.currentStock} {item.unit}
+                                  </strong>{' '}
+                                  · Min: {item.minimumStock} {item.unit}
+                                </p>
+                              </div>
+                              <StockStatusTag status={item.stockStatus} />
+                            </div>
+                            {restockQty > 0 && (
+                              <p className="text-[11px] text-[#0D59F2] font-medium leading-snug">
+                                {item.name} sisa {item.currentStock} sedangkan stok minimal {item.minimumStock}, perlu di-stok lagi sebanyak{' '}
+                                <strong className="font-mono font-bold tabular-nums">
+                                  {restockQty} {item.unit}
+                                </strong>
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -443,7 +471,7 @@ export function LayoutShell({
                 }}
                 aria-label="Menu profil pengguna"
                 aria-expanded={profileOpen}
-                className="flex items-center gap-2.5 pl-1.5 pr-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 transition-colors shadow-2xs"
+                className="flex items-center gap-1.5 sm:gap-2.5 pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 transition-colors shadow-2xs"
               >
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#0D59F2] to-blue-800 text-white text-xs font-bold flex items-center justify-center shrink-0">
                   {initials}
@@ -451,13 +479,13 @@ export function LayoutShell({
                 <span className="hidden sm:inline-block text-xs font-semibold text-slate-800 max-w-[140px] truncate">
                   {user.fullName}
                 </span>
-                <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-[#EBF2FF] text-[#0D59F2]">
+                <span className="px-2 sm:px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-[#EBF2FF] text-[#0D59F2]">
                   {user.role === 'ADMIN' ? 'Admin' : 'User'}
                 </span>
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-lg overflow-hidden z-40">
+                <div className="fixed right-3 left-auto top-[68px] w-[min(17rem,calc(100vw-1.5rem))] sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-64 bg-white border border-slate-200 rounded-2xl shadow-lg overflow-hidden z-40">
                   <div className="px-4 py-3.5 border-b border-slate-100">
                     <p className="text-sm font-bold text-slate-900 truncate">{user.fullName}</p>
                     <p className="text-xs text-slate-500 truncate">@{user.username} · {user.email}</p>
@@ -501,7 +529,7 @@ export function LayoutShell({
         </header>
 
         {/* Page Main Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
       </div>

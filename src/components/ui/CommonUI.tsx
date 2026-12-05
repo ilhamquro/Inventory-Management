@@ -18,20 +18,22 @@ export interface ToastItem {
 
 export function StockStatusTag({ status }: { status: StockStatus }) {
   const styles: Record<StockStatus, string> = {
-    Aman: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    Menipis: 'bg-amber-50 text-amber-800 border-amber-200',
-    Habis: 'bg-red-50 text-red-800 border-red-200',
+    Healthy: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    Warning: 'bg-amber-50 text-amber-800 border-amber-200',
+    'Out of Stock': 'bg-red-50 text-red-800 border-red-200',
   };
   const labels: Record<StockStatus, string> = {
-    Aman: 'Aman',
-    Menipis: 'Stok Menipis',
-    Habis: 'Stok Habis',
+    Healthy: 'Healthy',
+    Warning: 'Warning',
+    'Out of Stock': 'Out of Stock',
   };
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md border whitespace-nowrap ${styles[status]}`}
+      className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border whitespace-nowrap ${
+        styles[status] || 'bg-slate-100 text-slate-700 border-slate-200'
+      }`}
     >
-      {labels[status]}
+      {labels[status] || status}
     </span>
   );
 }
@@ -115,7 +117,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2.5 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -126,7 +128,7 @@ export function Modal({
       <div
         className={`w-full ${widthClass} bg-white border border-slate-200 rounded-xl shadow-xl my-auto max-h-[90vh] flex flex-col`}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200 shrink-0">
+        <div className="flex items-start justify-between gap-3 sm:gap-4 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 shrink-0">
           <div>
             <h2 id="modal-title" className="text-base font-semibold text-slate-900">
               {title}
@@ -142,7 +144,7 @@ export function Modal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="px-6 py-5 overflow-y-auto">{children}</div>
+        <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto overflow-x-hidden">{children}</div>
       </div>
     </div>
   );
@@ -311,7 +313,7 @@ export function ToastContainer({
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed top-20 right-6 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+      className="fixed top-16 sm:top-20 left-3 right-3 sm:left-auto sm:right-6 z-[60] flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
       aria-live="polite"
     >
       {toasts.map((t) => (

@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
   Eye,
   EyeOff,
   Lock,
   ShieldCheck,
   Sparkles,
   User as UserIcon,
-  Users,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
 import type { AuthUser } from '../shared/types';
@@ -31,7 +29,7 @@ export function AuthScreen({ needsSetup, companyName, onAuthenticated }: AuthScr
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const subtitleText = companyName || 'Web Inventoris PeTIK Depok';
+  const subtitleText = companyName || 'Web Inventaris PeTIK Depok';
 
   const handleSetupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,27 +110,6 @@ export function AuthScreen({ needsSetup, companyName, onAuthenticated }: AuthScr
             </h1>
             <p className="mt-4 text-sm text-blue-100/90 leading-relaxed">
               Pantau stok barang operasional dengan ID otomatis, transaksi Stock In & Stock Out, belanja bulanan, penyusutan aset tetap, serta ekspor laporan langsung ke format Excel (.xlsx) dan PDF.
-            </p>
-          </div>
-        </div>
-
-        <div className="relative z-10 mt-10 pt-8 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-          <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-4 border border-white/15">
-            <div className="flex items-center gap-2 font-semibold text-white">
-              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span>ID Otomatis & Ekspor Excel</span>
-            </div>
-            <p className="mt-1.5 text-blue-100/85 leading-relaxed">
-              Setiap penambahan barang (BRG-0001) dan inventori aset (AST-0001) terisi otomatis serta siap diekspor ke Excel.
-            </p>
-          </div>
-          <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-4 border border-white/15">
-            <div className="flex items-center gap-2 font-semibold text-white">
-              <Users className="w-4 h-4 text-blue-200 shrink-0" />
-              <span>Kontrol Hak Akses Pengguna</span>
-            </div>
-            <p className="mt-1.5 text-blue-100/85 leading-relaxed">
-              Pemisahan peran Admin (kelola penuh) dan User (Read-Only) melalui menu Manajemen Pengguna.
             </p>
           </div>
         </div>
